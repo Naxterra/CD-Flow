@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <unordered_map>
 #include <vector>
 
@@ -2516,6 +2517,28 @@ void FlowBridge::ensure_area_landmarks_cached() {
 
     char str_buf[512];
     char loc_buf[1024];
+
+    // Fallback map (lower(kname) -> kn_idx) for NodeInfo entries whose +0x1A knowledge_idx is 0xFFFF.
+    std::unordered_map<std::string, uint32_t> kn_by_lower_name;
+    kn_by_lower_name.reserve(2048);
+    const uint32_t kn_limit = std::min<uint32_t>(kn_view.count, 0xFFFFu);
+    for (uint32_t ki = 0; ki < kn_limit; ++ki) {
+        const uint8_t* knp = nullptr;
+        const uint8_t* kimg = nullptr;
+        const uint8_t* ltitle = nullptr;
+        const uint8_t* ldesc = nullptr;
+        if (!seh_read_knowledge_node_loc(kn_view, ki, knp, kimg, ltitle, ldesc)) {
+            continue;
+        }
+        size_t klen = 0;
+        if (seh_read_pa_string(knp, str_buf, sizeof(str_buf), klen)) {
+            std::string lk = to_lower_ascii_str(std::string(str_buf, klen));
+            if (lk.rfind("knowledge_", 0) == 0) {
+                kn_by_lower_name.emplace(std::move(lk), ki);
+            }
+        }
+    }
+
     std::vector<AreaArtworkLandmark> built;
     built.reserve(node_view.count);
 
@@ -2551,14 +2574,15 @@ void FlowBridge::ensure_area_landmarks_cached() {
         return {};
     };
 
-    // Walk NodeInfoManager directly and follow each NodeInfo's native knowledge_idx (+0x1A -> KnowledgeInfoManager).
+    // Walk ALL NodeInfoManager entries; follow NodeInfo +0x1A -> KnowledgeInfoManager (with name fallback),
+    // and keep every named landmark so major camps/towns always match even if their art borrows a neighbor's scenic card.
+    size_t direct_art_count = 0;
     for (uint32_t ni = 0; ni < node_view.count; ++ni) {
         const uint8_t* nnp = nullptr;
         uint16_t kn_idx = 0xFFFFu;
         float nx = 0.0f, ny = 0.0f, nz = 0.0f;
         if (!seh_read_node_pos(node_view, ni, nnp, kn_idx, nx, ny, nz) ||
-            !is_valid_world_coord(nx, ny, nz) ||
-            kn_idx == 0xFFFFu || kn_idx >= kn_view.count) {
+            !is_valid_world_coord(nx, ny, nz)) {
             continue;
         }
         size_t nlen = 0;
@@ -2567,22 +2591,28 @@ void FlowBridge::ensure_area_landmarks_cached() {
             nname.assign(str_buf, nlen);
         }
 
+        uint32_t resolved_kn = (kn_idx != 0xFFFFu && kn_idx < kn_view.count) ? static_cast<uint32_t>(kn_idx) : 0xFFFFFFFFu;
+        if (resolved_kn == 0xFFFFFFFFu && !nname.empty()) {
+            const auto kit = kn_by_lower_name.find("knowledge_" + to_lower_ascii_str(nname));
+            if (kit != kn_by_lower_name.end()) {
+                resolved_kn = kit->second;
+            }
+        }
+        if (resolved_kn == 0xFFFFFFFFu) {
+            continue;
+        }
+
         const uint8_t* knp = nullptr;
         const uint8_t* kimg = nullptr;
         const uint8_t* ltitle = nullptr;
         const uint8_t* ldesc = nullptr;
-        if (!seh_read_knowledge_node_loc(kn_view, kn_idx, knp, kimg, ltitle, ldesc)) {
+        if (!seh_read_knowledge_node_loc(kn_view, resolved_kn, knp, kimg, ltitle, ldesc)) {
             continue;
         }
         size_t klen = 0;
         std::string kname;
         if (seh_read_pa_string(knp, str_buf, sizeof(str_buf), klen)) {
             kname.assign(str_buf, klen);
-        }
-
-        std::string matched_key = resolve_art_key(kimg, kname, nname);
-        if (matched_key.empty()) {
-            continue;
         }
 
         size_t tlen = 0;
@@ -2599,6 +2629,11 @@ void FlowBridge::ensure_area_landmarks_cached() {
             wdesc = sanitize_lore_text(utf8_to_wide_str(std::string(loc_buf, dlen)));
         }
 
+        std::string matched_key = resolve_art_key(kimg, kname, nname);
+        if (!matched_key.empty()) {
+            ++direct_art_count;
+        }
+
         AreaArtworkLandmark lm{};
         lm.x = nx;
         lm.y = ny;
@@ -2611,12 +2646,40 @@ void FlowBridge::ensure_area_landmarks_cached() {
         built.push_back(std::move(lm));
     }
 
+    // For named landmarks without a direct 131,200-byte scenic card, borrow the nearest neighbor's scenic card.
+    if (direct_art_count > 0u) {
+        for (AreaArtworkLandmark& lm : built) {
+            if (!lm.art_key.empty()) {
+                continue;
+            }
+            const AreaArtworkLandmark* best_art = nullptr;
+            double best_d2 = std::numeric_limits<double>::max();
+            for (const AreaArtworkLandmark& cand : built) {
+                if (cand.art_key.empty() || cand.is_sky_island != lm.is_sky_island) {
+                    continue;
+                }
+                const double dx = static_cast<double>(cand.x) - static_cast<double>(lm.x);
+                const double dy = static_cast<double>(cand.y) - static_cast<double>(lm.y);
+                const double dz = static_cast<double>(cand.z) - static_cast<double>(lm.z);
+                const double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best_art = &cand;
+                }
+            }
+            if (best_art) {
+                lm.art_key = best_art->art_key;
+            }
+        }
+    }
+
     if (!built.empty()) {
         area_landmarks_ = std::move(built);
         area_landmarks_loaded_ = true;
         Logger::instance().info(
-            "Area artwork landmarks cached: %zu (from %zu indexed PAZ artworks).",
+            "Area artwork landmarks cached: %zu (%zu direct scenic art, from %zu indexed PAZ artworks).",
             area_landmarks_.size(),
+            direct_art_count,
             art_archive_.entry_count());
     }
 }
