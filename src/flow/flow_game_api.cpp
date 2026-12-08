@@ -154,8 +154,9 @@ bool seh_read_knowledge_node_loc(const InfoMgrView& kn_view, uint32_t kn_idx,
 }
 
 bool seh_read_node_pos(const InfoMgrView& nodes, uint32_t node_idx,
-    const uint8_t*& out_name_obj, float& out_x, float& out_y, float& out_z) noexcept {
+    const uint8_t*& out_name_obj, uint16_t& out_kn_idx, float& out_x, float& out_y, float& out_z) noexcept {
     out_name_obj = nullptr;
+    out_kn_idx = 0xFFFFu;
     out_x = out_y = out_z = 0.0f;
     uint32_t nkey = 0;
     const uint8_t* nip = nullptr;
@@ -163,6 +164,7 @@ bool seh_read_node_pos(const InfoMgrView& nodes, uint32_t node_idx,
         return false;
     }
     __try {
+        out_kn_idx = *reinterpret_cast<const uint16_t*>(nip + 0x1A);
         out_x = *reinterpret_cast<const float*>(nip + 0x34);
         out_y = *reinterpret_cast<const float*>(nip + 0x38);
         out_z = *reinterpret_cast<const float*>(nip + 0x3C);
@@ -2512,37 +2514,12 @@ void FlowBridge::ensure_area_landmarks_cached() {
         return;
     }
 
-    struct KnNodeMeta {
-        std::string art_key;
-        std::wstring title;
-        std::wstring desc;
-    };
-    std::unordered_map<std::string, KnNodeMeta> by_node_id;
-    by_node_id.reserve(1500);
-
     char str_buf[512];
     char loc_buf[1024];
-    const uint32_t kn_limit = std::min<uint32_t>(kn_view.count, 0xFFFFu);
-    for (uint32_t ki = 0; ki < kn_limit; ++ki) {
-        const uint8_t* knp = nullptr;
-        const uint8_t* kimg = nullptr;
-        const uint8_t* ltitle = nullptr;
-        const uint8_t* ldesc = nullptr;
-        if (!seh_read_knowledge_node_loc(kn_view, ki, knp, kimg, ltitle, ldesc)) {
-            continue;
-        }
-        size_t klen = 0;
-        if (!seh_read_pa_string(knp, str_buf, sizeof(str_buf), klen)) {
-            continue;
-        }
-        std::string kname(str_buf, klen);
-        if (kname.rfind("Knowledge_Node_", 0) != 0) {
-            continue;
-        }
-        const std::string node_id = kname.substr(10); // strip "Knowledge_" -> "Node_..."
+    std::vector<AreaArtworkLandmark> built;
+    built.reserve(node_view.count);
 
-        // Prefer the exact KnowledgeDetail +0xA0 image name (handles towns/castles whose DDS key omits "knowledge_node_").
-        std::string matched_key;
+    auto resolve_art_key = [&](const uint8_t* kimg, const std::string& kname, const std::string& nname) -> std::string {
         size_t imglen = 0;
         if (kimg && seh_read_pa_string(kimg, str_buf, sizeof(str_buf), imglen)) {
             std::string raw_img = to_lower_ascii_str(std::string(str_buf, imglen));
@@ -2555,19 +2532,57 @@ void FlowBridge::ensure_area_landmarks_cached() {
                 raw_img = raw_img.substr(0, dot);
             }
             if (!raw_img.empty() && art_archive_.has_art(raw_img)) {
-                matched_key = std::move(raw_img);
+                return raw_img;
             }
         }
-        if (matched_key.empty()) {
-            const std::string key_primary = "cd_knowledgeimage_" + to_lower_ascii_str(kname);
-            const std::string key_alt = "cd_knowledgeimage_" + to_lower_ascii_str(node_id);
-            if (art_archive_.has_art(key_primary)) {
-                matched_key = key_primary;
-            } else if (art_archive_.has_art(key_alt)) {
-                matched_key = key_alt;
-            } else {
-                continue;
+        const std::string lk = to_lower_ascii_str(kname);
+        const std::string ln = to_lower_ascii_str(nname);
+        const std::string candidates[] = {
+            "cd_knowledgeimage_" + lk,
+            "cd_knowledgeimage_" + ln,
+            "cd_knowledgeimage_knowledge_" + ln,
+            (lk.rfind("knowledge_", 0) == 0) ? ("cd_knowledgeimage_" + lk.substr(10)) : std::string(),
+        };
+        for (const std::string& cand : candidates) {
+            if (!cand.empty() && art_archive_.has_art(cand)) {
+                return cand;
             }
+        }
+        return {};
+    };
+
+    // Walk NodeInfoManager directly and follow each NodeInfo's native knowledge_idx (+0x1A -> KnowledgeInfoManager).
+    for (uint32_t ni = 0; ni < node_view.count; ++ni) {
+        const uint8_t* nnp = nullptr;
+        uint16_t kn_idx = 0xFFFFu;
+        float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+        if (!seh_read_node_pos(node_view, ni, nnp, kn_idx, nx, ny, nz) ||
+            !is_valid_world_coord(nx, ny, nz) ||
+            kn_idx == 0xFFFFu || kn_idx >= kn_view.count) {
+            continue;
+        }
+        size_t nlen = 0;
+        std::string nname;
+        if (seh_read_pa_string(nnp, str_buf, sizeof(str_buf), nlen)) {
+            nname.assign(str_buf, nlen);
+        }
+
+        const uint8_t* knp = nullptr;
+        const uint8_t* kimg = nullptr;
+        const uint8_t* ltitle = nullptr;
+        const uint8_t* ldesc = nullptr;
+        if (!seh_read_knowledge_node_loc(kn_view, kn_idx, knp, kimg, ltitle, ldesc)) {
+            continue;
+        }
+        size_t klen = 0;
+        std::string kname;
+        if (seh_read_pa_string(knp, str_buf, sizeof(str_buf), klen)) {
+            kname.assign(str_buf, klen);
+        }
+
+        std::string matched_key = resolve_art_key(kimg, kname, nname);
+        if (matched_key.empty()) {
+            continue;
         }
 
         size_t tlen = 0;
@@ -2583,33 +2598,16 @@ void FlowBridge::ensure_area_landmarks_cached() {
         if (seh_read_loc_string(l10n, ldesc, loc_buf, sizeof(loc_buf), dlen)) {
             wdesc = sanitize_lore_text(utf8_to_wide_str(std::string(loc_buf, dlen)));
         }
-        by_node_id.emplace(node_id, KnNodeMeta{std::move(matched_key), std::move(wtitle), std::move(wdesc)});
-    }
 
-    std::vector<AreaArtworkLandmark> built;
-    built.reserve(by_node_id.size());
-    for (uint32_t ni = 0; ni < node_view.count; ++ni) {
-        const uint8_t* nnp = nullptr;
-        float nx = 0.0f, ny = 0.0f, nz = 0.0f;
-        if (!seh_read_node_pos(node_view, ni, nnp, nx, ny, nz) || !is_valid_world_coord(nx, ny, nz)) {
-            continue;
-        }
-        size_t nlen = 0;
-        if (!seh_read_pa_string(nnp, str_buf, sizeof(str_buf), nlen)) {
-            continue;
-        }
-        const auto it = by_node_id.find(std::string(str_buf, nlen));
-        if (it == by_node_id.end()) {
-            continue;
-        }
         AreaArtworkLandmark lm{};
         lm.x = nx;
         lm.y = ny;
         lm.z = nz;
-        lm.is_sky_island = (it->second.art_key.find("abyssone_") != std::string::npos);
-        lm.art_key = it->second.art_key;
-        lm.title = it->second.title;
-        lm.desc = it->second.desc;
+        lm.is_sky_island = (matched_key.find("abyssone_") != std::string::npos) ||
+                           (to_lower_ascii_str(nname).find("abyssone_") != std::string::npos);
+        lm.art_key = std::move(matched_key);
+        lm.title = std::move(wtitle);
+        lm.desc = std::move(wdesc);
         built.push_back(std::move(lm));
     }
 
