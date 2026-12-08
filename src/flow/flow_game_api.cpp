@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 namespace nax::flow {
@@ -17,6 +18,254 @@ constexpr size_t kPazHeaderPrewarmBytes = 256u * 1024u;
 constexpr size_t kPrewarmChunkBytes = 256u * 1024u;
 constexpr float kFastPsoHoldTargetSec = 0.05f;
 constexpr size_t kMaxTerrainVtableSlots = 512;
+constexpr size_t kInfoEntryStride = 0x30;
+
+struct InfoMgrView {
+    const uint8_t* arr = nullptr;
+    uint32_t count = 0;
+};
+
+struct L10nPoolView {
+    const char* buf = nullptr;
+    uint32_t size = 0;
+};
+
+bool seh_get_info_mgr_view(void** global_ptr, InfoMgrView& out) noexcept {
+    out = InfoMgrView{};
+    __try {
+        if (!global_ptr) return false;
+        const auto* mgr = reinterpret_cast<const uint8_t*>(*global_ptr);
+        if (!mgr) return false;
+        const auto* arr = *reinterpret_cast<const uint8_t* const*>(mgr + 0x18);
+        const uint32_t cnt = *reinterpret_cast<const uint32_t*>(mgr + 0x20);
+        if (!arr || cnt == 0 || cnt > 200000u) return false;
+        out.arr = arr;
+        out.count = cnt;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out = InfoMgrView{};
+        return false;
+    }
+}
+
+bool seh_read_info_entry(const InfoMgrView& view, uint32_t idx, uint32_t& out_key,
+    const uint8_t*& out_name_obj, const uint8_t*& out_info_ptr) noexcept {
+    out_key = 0;
+    out_name_obj = nullptr;
+    out_info_ptr = nullptr;
+    if (!view.arr || idx >= view.count) return false;
+    __try {
+        const uint8_t* e = view.arr + static_cast<size_t>(idx) * kInfoEntryStride;
+        out_key = *reinterpret_cast<const uint32_t*>(e + 0x00);
+        out_name_obj = *reinterpret_cast<const uint8_t* const*>(e + 0x08);
+        out_info_ptr = *reinterpret_cast<const uint8_t* const*>(e + 0x20);
+        return out_info_ptr != nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool seh_read_pa_string(const uint8_t* str_obj, char* buf, size_t buf_cap, size_t& out_len) noexcept {
+    out_len = 0;
+    if (!str_obj || !buf || buf_cap == 0) return false;
+    buf[0] = '\0';
+    __try {
+        const char* p = *reinterpret_cast<const char* const*>(str_obj + 0x00);
+        const uint32_t len = *reinterpret_cast<const uint32_t*>(str_obj + 0x08);
+        if (!p || len == 0 || len > 4096u) return false;
+        const size_t copy_len = (len < buf_cap - 1) ? len : (buf_cap - 1);
+        std::memcpy(buf, p, copy_len);
+        buf[copy_len] = '\0';
+        out_len = copy_len;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        buf[0] = '\0';
+        out_len = 0;
+        return false;
+    }
+}
+
+bool seh_get_l10n_pool(void** g_l10n_mgr, L10nPoolView& out) noexcept {
+    out = L10nPoolView{};
+    __try {
+        if (!g_l10n_mgr) return false;
+        const auto* mgr = reinterpret_cast<const uint8_t*>(*g_l10n_mgr);
+        if (!mgr) return false;
+        const char* buf = *reinterpret_cast<const char* const*>(mgr + 0x58);
+        const uint32_t sz = *reinterpret_cast<const uint32_t*>(mgr + 0x60);
+        if (!buf || sz == 0 || sz > 64u * 1024u * 1024u) return false;
+        out.buf = buf;
+        out.size = sz;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out = L10nPoolView{};
+        return false;
+    }
+}
+
+bool seh_read_loc_string(const L10nPoolView& pool, const uint8_t* loc_obj, char* out_buf, size_t cap, size_t& out_len) noexcept {
+    out_len = 0;
+    if (!out_buf || cap == 0) return false;
+    out_buf[0] = '\0';
+    if (!pool.buf || !loc_obj) return false;
+    __try {
+        const uint32_t off = *reinterpret_cast<const uint32_t*>(loc_obj + 0x18);
+        if (off >= pool.size) return false;
+        const char* src = pool.buf + off;
+        const size_t max_scan = std::min<size_t>(cap - 1, static_cast<size_t>(pool.size - off));
+        size_t n = 0;
+        while (n < max_scan && src[n] != '\0') {
+            out_buf[n] = src[n];
+            ++n;
+        }
+        out_buf[n] = '\0';
+        out_len = n;
+        return n > 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out_buf[0] = '\0';
+        out_len = 0;
+        return false;
+    }
+}
+
+bool seh_read_knowledge_node_loc(const InfoMgrView& kn_view, uint32_t kn_idx,
+    const uint8_t*& out_name_obj, const uint8_t*& out_loc_title, const uint8_t*& out_loc_desc) noexcept {
+    out_name_obj = nullptr;
+    out_loc_title = nullptr;
+    out_loc_desc = nullptr;
+    uint32_t kkey = 0;
+    const uint8_t* kip = nullptr;
+    if (!seh_read_info_entry(kn_view, kn_idx, kkey, out_name_obj, kip)) {
+        return false;
+    }
+    __try {
+        const auto* detail_ptr = *reinterpret_cast<const uint8_t* const*>(kip + 0x98);
+        if (detail_ptr) {
+            out_loc_title = *reinterpret_cast<const uint8_t* const*>(detail_ptr + 0xA8);
+            out_loc_desc = *reinterpret_cast<const uint8_t* const*>(detail_ptr + 0xC8);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool seh_read_node_pos(const InfoMgrView& nodes, uint32_t node_idx,
+    const uint8_t*& out_name_obj, float& out_x, float& out_y, float& out_z) noexcept {
+    out_name_obj = nullptr;
+    out_x = out_y = out_z = 0.0f;
+    uint32_t nkey = 0;
+    const uint8_t* nip = nullptr;
+    if (!seh_read_info_entry(nodes, node_idx, nkey, out_name_obj, nip)) {
+        return false;
+    }
+    __try {
+        out_x = *reinterpret_cast<const float*>(nip + 0x34);
+        out_y = *reinterpret_cast<const float*>(nip + 0x38);
+        out_z = *reinterpret_cast<const float*>(nip + 0x3C);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool is_ptr_readable(const void* ptr, size_t size) noexcept;
+
+bool seh_read_loading_target_pos(const ResolvedFlowSymbols& syms, float& out_x, float& out_y, float& out_z) noexcept {
+    out_x = out_y = out_z = 0.0f;
+    __try {
+        if (!syms.g_game_client || !is_ptr_readable(syms.g_game_client, sizeof(void*))) {
+            return false;
+        }
+        const auto* gc = reinterpret_cast<const uint8_t*>(*syms.g_game_client);
+        if (!gc || !is_ptr_readable(gc + 0x60, sizeof(void*))) {
+            return false;
+        }
+        const auto* lm = *reinterpret_cast<const uint8_t* const*>(gc + 0x60);
+        if (!lm || !is_ptr_readable(lm + 0x240, sizeof(float) * 3u)) {
+            return false;
+        }
+        out_x = *reinterpret_cast<const float*>(lm + 0x240);
+        out_y = *reinterpret_cast<const float*>(lm + 0x244);
+        out_z = *reinterpret_cast<const float*>(lm + 0x248);
+        return is_valid_world_coord(out_x, out_y, out_z);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out_x = out_y = out_z = 0.0f;
+        return false;
+    }
+}
+
+bool seh_read_player_world_pos(const ResolvedFlowSymbols& syms, float& out_x, float& out_y, float& out_z) noexcept {
+    out_x = out_y = out_z = 0.0f;
+    __try {
+        if (!syms.g_game_client || !is_ptr_readable(syms.g_game_client, sizeof(void*))) {
+            return false;
+        }
+        const auto* gc = reinterpret_cast<const uint8_t*>(*syms.g_game_client);
+        if (!gc || !is_ptr_readable(gc + 0x30, sizeof(void*))) {
+            return false;
+        }
+        const auto* actor_mgr = *reinterpret_cast<const uint8_t* const*>(gc + 0x30);
+        if (!actor_mgr || !is_ptr_readable(actor_mgr + 0x50, sizeof(void*))) {
+            return false;
+        }
+        const auto* self_player = *reinterpret_cast<const uint8_t* const*>(actor_mgr + 0x50);
+        if (!self_player || !is_ptr_readable(self_player + 0x68, sizeof(void*))) {
+            return false;
+        }
+        const auto* comps = *reinterpret_cast<const uint8_t* const*>(self_player + 0x68);
+        if (!comps || !is_ptr_readable(comps + 0x1A0, sizeof(void*))) {
+            return false;
+        }
+        const auto* tf = *reinterpret_cast<const uint8_t* const*>(comps + 0x1A0);
+        if (!tf || !is_ptr_readable(tf + 0x3DC, 1) || tf[0x3DC] != 0u) {
+            return false;
+        }
+        if (is_ptr_readable(tf + 0x29C, sizeof(float) * 3u)) {
+            out_x = *reinterpret_cast<const float*>(tf + 0x29C);
+            out_y = *reinterpret_cast<const float*>(tf + 0x2A0);
+            out_z = *reinterpret_cast<const float*>(tf + 0x2A4);
+            if (is_valid_world_coord(out_x, out_y, out_z)) {
+                return true;
+            }
+        }
+        if (is_ptr_readable(tf + 0x1BC, sizeof(float) * 3u)) {
+            out_x = *reinterpret_cast<const float*>(tf + 0x1BC);
+            out_y = *reinterpret_cast<const float*>(tf + 0x1C0);
+            out_z = *reinterpret_cast<const float*>(tf + 0x1C4);
+            if (is_valid_world_coord(out_x, out_y, out_z)) {
+                return true;
+            }
+        }
+        return false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        out_x = out_y = out_z = 0.0f;
+        return false;
+    }
+}
+
+std::string to_lower_ascii_str(std::string s) {
+    for (char& c : s) {
+        if (c >= 'A' && c <= 'Z') {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+    }
+    return s;
+}
+
+std::wstring utf8_to_wide_str(const std::string& utf8) {
+    if (utf8.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(
+        CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (needed <= 0) {
+        return {};
+    }
+    std::wstring out(static_cast<size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), needed);
+    return out;
+}
 
 using IsTerrainReadyFn = uint8_t(__fastcall*)(void* self, uint8_t flag);
 
@@ -975,8 +1224,10 @@ bool FlowBridge::initialize(const FlowConfig& initial_cfg, const std::wstring& g
         hide_splash_windows_if_needed(initial_cfg);
     }
 
-    if (initial_cfg.enabled && initial_cfg.asset_prewarm && !game_root_dir_.empty()) {
+    if (initial_cfg.enabled && !game_root_dir_.empty() &&
+        (initial_cfg.asset_prewarm || initial_cfg.loading_artwork_cover)) {
         prewarm_cap_mb_ = initial_cfg.asset_prewarm_cap_mb;
+        prewarm_disk_assets_ = initial_cfg.asset_prewarm;
         stop_prewarm_.store(false, std::memory_order_release);
         prewarm_running_.store(true, std::memory_order_release);
         prewarm_thread_ = CreateThread(nullptr, 0, &FlowBridge::prewarm_thread_proc, this, 0, nullptr);
@@ -1334,6 +1585,40 @@ bool FlowBridge::resolve_symbols() {
             const uintptr_t vt = resolve_rip_relative(code.data + off, code.base_va + off, 3, 7);
             if (is_ptr_in_module(vt, base, code.image_size)) {
                 syms_.resource_loader_vftable = vt;
+            }
+        }
+    }
+    // Optional per-area artwork metadata symbols (g_l10n_mgr, g_knowledge_info_mgr, g_node_info_mgr).
+    {
+        const AobPattern pat = parse_aob(
+            "8B 41 18 48 8B 0D ?? ?? ?? ?? 3B 41 60 72 08 48 8D 05 ?? ?? ?? ?? C3");
+        size_t off = 0;
+        if (find_aob_unique_readable(code.data, code.size, pat, off)) {
+            const uintptr_t va = resolve_rip_relative(code.data + off + 3, code.base_va + off + 3, 3, 7);
+            if (is_ptr_in_module(va, base, code.image_size)) {
+                syms_.g_l10n_mgr = reinterpret_cast<void**>(va);
+            }
+        }
+    }
+    {
+        const AobPattern pat = parse_aob(
+            "0F B7 97 88 01 00 00 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B 0D ?? ?? ?? ?? 48 85 C0 4C 0F 45 C8");
+        size_t off = 0;
+        if (find_aob_unique_readable(code.data, code.size, pat, off)) {
+            const uintptr_t va = resolve_rip_relative(code.data + off + 7, code.base_va + off + 7, 3, 7);
+            if (is_ptr_in_module(va, base, code.image_size)) {
+                syms_.g_knowledge_info_mgr = reinterpret_cast<void**>(va);
+            }
+        }
+    }
+    {
+        const AobPattern pat = parse_aob(
+            "C8 8B 01 89 45 B7 8B D3 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C0 48 0F 45 C8 8B 01");
+        size_t off = 0;
+        if (find_aob_unique_readable(code.data, code.size, pat, off)) {
+            const uintptr_t va = resolve_rip_relative(code.data + off + 8, code.base_va + off + 8, 3, 7);
+            if (is_ptr_in_module(va, base, code.image_size)) {
+                syms_.g_node_info_mgr = reinterpret_cast<void**>(va);
             }
         }
     }
@@ -2166,6 +2451,10 @@ void FlowBridge::tick(const FlowConfig& cfg, uint64_t now_ms, bool& out_load_fin
         }
     }
 
+    if (cfg.enabled && cfg.loading_artwork_cover) {
+        update_active_loading_area(cfg, world_entered, now_ms);
+    }
+
     if (lout.load_finished) {
         stage_profiler_.finish_load(now_ms);
         pass_profiler_.finish_load(now_ms);
@@ -2198,6 +2487,178 @@ void FlowBridge::tick(const FlowConfig& cfg, uint64_t now_ms, bool& out_load_fin
     }
 }
 
+void FlowBridge::ensure_area_landmarks_cached() {
+    if (area_landmarks_loaded_ || !art_archive_.is_indexed() || art_archive_.entry_count() == 0u) {
+        return;
+    }
+    const uint64_t now_ms = GetTickCount64();
+    if (last_landmark_build_attempt_ms_ != 0u && now_ms >= last_landmark_build_attempt_ms_ &&
+        (now_ms - last_landmark_build_attempt_ms_) < 2000u) {
+        return;
+    }
+    last_landmark_build_attempt_ms_ = now_ms;
+    if (!syms_.g_l10n_mgr || !syms_.g_knowledge_info_mgr || !syms_.g_node_info_mgr) {
+        return;
+    }
+    L10nPoolView l10n{};
+    InfoMgrView kn_view{};
+    InfoMgrView node_view{};
+    if (!seh_get_l10n_pool(syms_.g_l10n_mgr, l10n) ||
+        !seh_get_info_mgr_view(syms_.g_knowledge_info_mgr, kn_view) ||
+        !seh_get_info_mgr_view(syms_.g_node_info_mgr, node_view)) {
+        return;
+    }
+
+    struct KnNodeMeta {
+        std::string art_key;
+        std::wstring title;
+        std::wstring desc;
+    };
+    std::unordered_map<std::string, KnNodeMeta> by_node_id;
+    by_node_id.reserve(1500);
+
+    char str_buf[512];
+    char loc_buf[1024];
+    const uint32_t kn_limit = std::min<uint32_t>(kn_view.count, 0xFFFFu);
+    for (uint32_t ki = 0; ki < kn_limit; ++ki) {
+        const uint8_t* knp = nullptr;
+        const uint8_t* ltitle = nullptr;
+        const uint8_t* ldesc = nullptr;
+        if (!seh_read_knowledge_node_loc(kn_view, ki, knp, ltitle, ldesc)) {
+            continue;
+        }
+        size_t klen = 0;
+        if (!seh_read_pa_string(knp, str_buf, sizeof(str_buf), klen)) {
+            continue;
+        }
+        std::string kname(str_buf, klen);
+        if (kname.rfind("Knowledge_Node_", 0) != 0) {
+            continue;
+        }
+        const std::string node_id = kname.substr(10); // strip "Knowledge_" -> "Node_..."
+        const std::string key_primary = "cd_knowledgeimage_" + to_lower_ascii_str(kname);
+        const std::string key_alt = "cd_knowledgeimage_" + to_lower_ascii_str(node_id);
+        std::string matched_key;
+        if (art_archive_.has_art(key_primary)) {
+            matched_key = key_primary;
+        } else if (art_archive_.has_art(key_alt)) {
+            matched_key = key_alt;
+        } else {
+            continue;
+        }
+
+        size_t tlen = 0;
+        std::wstring wtitle;
+        if (seh_read_loc_string(l10n, ltitle, loc_buf, sizeof(loc_buf), tlen)) {
+            wtitle = sanitize_lore_text(utf8_to_wide_str(std::string(loc_buf, tlen)));
+        }
+        if (wtitle.empty()) {
+            continue;
+        }
+        size_t dlen = 0;
+        std::wstring wdesc;
+        if (seh_read_loc_string(l10n, ldesc, loc_buf, sizeof(loc_buf), dlen)) {
+            wdesc = sanitize_lore_text(utf8_to_wide_str(std::string(loc_buf, dlen)));
+        }
+        by_node_id.emplace(node_id, KnNodeMeta{std::move(matched_key), std::move(wtitle), std::move(wdesc)});
+    }
+
+    std::vector<AreaArtworkLandmark> built;
+    built.reserve(by_node_id.size());
+    for (uint32_t ni = 0; ni < node_view.count; ++ni) {
+        const uint8_t* nnp = nullptr;
+        float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+        if (!seh_read_node_pos(node_view, ni, nnp, nx, ny, nz) || !is_valid_world_coord(nx, ny, nz)) {
+            continue;
+        }
+        size_t nlen = 0;
+        if (!seh_read_pa_string(nnp, str_buf, sizeof(str_buf), nlen)) {
+            continue;
+        }
+        const auto it = by_node_id.find(std::string(str_buf, nlen));
+        if (it == by_node_id.end()) {
+            continue;
+        }
+        AreaArtworkLandmark lm{};
+        lm.x = nx;
+        lm.z = nz;
+        lm.art_key = it->second.art_key;
+        lm.title = it->second.title;
+        lm.desc = it->second.desc;
+        built.push_back(std::move(lm));
+    }
+
+    if (!built.empty()) {
+        area_landmarks_ = std::move(built);
+        area_landmarks_loaded_ = true;
+        Logger::instance().info(
+            "Area artwork landmarks cached: %zu (from %zu indexed PAZ artworks).",
+            area_landmarks_.size(),
+            art_archive_.entry_count());
+    }
+}
+
+void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_entered, uint64_t now_ms) {
+    (void)cfg;
+    if (!art_archive_.is_indexed()) {
+        if (!prewarm_running_.load(std::memory_order_acquire) && !game_root_dir_.empty()) {
+            const size_t indexed = art_archive_.index_from_game_root(game_root_dir_);
+            Logger::instance().info("Lazily indexed %zu local PAZ artwork entries.", indexed);
+        } else {
+            return;
+        }
+    }
+    if (!area_landmarks_loaded_) {
+        ensure_area_landmarks_cached();
+    }
+
+    const bool in_load = load_sm_.is_loading();
+    if (!in_load) {
+        if (!world_entered || (now_ms >= last_area_poll_ms_ && (now_ms - last_area_poll_ms_) < 250u)) {
+            return;
+        }
+        last_area_poll_ms_ = now_ms;
+        float px = 0.0f, py = 0.0f, pz = 0.0f;
+        if (seh_read_player_world_pos(syms_, px, py, pz)) {
+            has_last_player_pos_ = true;
+            last_player_x_ = px;
+            last_player_y_ = py;
+            last_player_z_ = pz;
+        }
+        return;
+    }
+
+    // During a loading screen: prefer destination coordinates in LoadingManager (+0x240/+0x244/+0x248),
+    // falling back to the last known gameplay position, and finally to splashscreen_0 on initial boot.
+    float target_x = 0.0f, target_y = 0.0f, target_z = 0.0f;
+    bool have_coord = seh_read_loading_target_pos(syms_, target_x, target_y, target_z);
+    if (!have_coord && has_last_player_pos_) {
+        target_x = last_player_x_;
+        target_y = last_player_y_;
+        target_z = last_player_z_;
+        have_coord = true;
+    }
+
+    std::string chosen_key;
+    std::wstring chosen_title;
+    std::wstring chosen_desc;
+    if (have_coord && !area_landmarks_.empty()) {
+        if (const AreaArtworkLandmark* best = find_nearest_area_landmark(area_landmarks_, target_x, target_z)) {
+            chosen_key = best->art_key;
+            chosen_title = best->title;
+            chosen_desc = best->desc;
+        }
+    }
+    if (chosen_key.empty() && art_archive_.has_art("splashscreen_0")) {
+        chosen_key = "splashscreen_0";
+    }
+
+    std::lock_guard<std::mutex> lk(boost_mu_);
+    active_loading_art_key_ = std::move(chosen_key);
+    active_loading_area_title_ = std::move(chosen_title);
+    active_loading_area_desc_ = std::move(chosen_desc);
+}
+
 DWORD WINAPI FlowBridge::prewarm_thread_proc(LPVOID param) {
     auto* self = reinterpret_cast<FlowBridge*>(param);
     if (self) {
@@ -2209,6 +2670,19 @@ DWORD WINAPI FlowBridge::prewarm_thread_proc(LPVOID param) {
 void FlowBridge::run_asset_prewarm() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     const uint64_t t0 = GetTickCount64();
+
+    // Index local UI artwork manifest (0012\0.pamt + optional DLC) once off the loading critical path (~2 ms).
+    if (!stop_prewarm_.load(std::memory_order_acquire)) {
+        const size_t indexed = art_archive_.index_from_game_root(game_root_dir_);
+        Logger::instance().info("Indexed %zu local PAZ artwork entries in %llu ms.",
+            indexed, static_cast<unsigned long long>(GetTickCount64() - t0));
+    }
+
+    if (!prewarm_disk_assets_) {
+        prewarm_running_.store(false, std::memory_order_release);
+        return;
+    }
+
     const uint64_t cap_bytes = static_cast<uint64_t>(prewarm_cap_mb_) * 1024ull * 1024ull;
 
     std::vector<uint8_t> scratch(kPrewarmChunkBytes);
@@ -2324,6 +2798,15 @@ FlowDiagnostics FlowBridge::get_diagnostics() const noexcept {
     d.resource_loader_found = resource_loader_found_;
     d.resource_loader_offset = resource_loader_offset_;
     d.resource_loader_workers = resource_loader_workers_;
+
+    d.art_index_count = static_cast<uint32_t>(art_archive_.entry_count());
+    d.area_landmark_count = static_cast<uint32_t>(area_landmarks_.size());
+    {
+        std::lock_guard<std::mutex> lk(boost_mu_);
+        d.loading_art_key = active_loading_art_key_;
+        d.loading_area_title = active_loading_area_title_;
+        d.loading_area_desc = active_loading_area_desc_;
+    }
     return d;
 }
 

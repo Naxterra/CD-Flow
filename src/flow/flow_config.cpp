@@ -277,6 +277,8 @@ void parse_config_string(std::string_view content, FlowConfig& cfg) {
             if (parse_int_sv(val, v)) {
                 cfg.dialogue_fast_forward_speed = v;
             }
+        } else if (key == "loadingartworkcover") {
+            parse_bool_sv(val, cfg.loading_artwork_cover);
         } else if (key == "showloadingcover") {
             parse_bool_sv(val, cfg.show_loading_cover);
         } else if (key == "playreadychime") {
@@ -359,6 +361,7 @@ std::string serialize_config(const FlowConfig& raw_cfg) {
         << "DialogueFastForwardSpeed=" << cfg.dialogue_fast_forward_speed << "\r\n"
         << "\r\n"
         << "[LoadingUI]\r\n"
+        << "LoadingArtworkCover=" << (cfg.loading_artwork_cover ? 1 : 0) << "\r\n"
         << "ShowLoadingCover=" << (cfg.show_loading_cover ? 1 : 0) << "\r\n"
         << "PlayReadyChime=" << (cfg.ready_sound ? 1 : 0) << "\r\n"
         << "FlashTaskbarOnReady=" << (cfg.flash_when_ready ? 1 : 0) << "\r\n"

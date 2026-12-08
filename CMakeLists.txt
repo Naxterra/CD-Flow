@@ -34,7 +34,9 @@ add_library(nax_flow_core STATIC
     src/common/ui_sound.cpp
     src/flow/flow_config.cpp
     src/flow/flow_model.cpp
+    src/flow/flow_paz_art.cpp
 )
+target_link_libraries(nax_flow_core PUBLIC ole32 windowscodecs)
 target_include_directories(nax_flow_core PUBLIC src/flow src/common)
 
 # Standalone ASI plugin: NaxFlow.asi (zero-patch startup, transition, and dialogue accelerator)

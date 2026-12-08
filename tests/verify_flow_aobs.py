@@ -248,6 +248,15 @@ def run_all(exe_path: str) -> int:
         assert code[o_act + 10] == 0x20
         assert struct.unpack_from("<I", code, o_act + 14)[0] == 0x10B4
 
+        o_l10n = find_unique(code, cva, "8B 41 18 48 8B 0D ?? ?? ?? ?? 3B 41 60 72 08 48 8D 05 ?? ?? ?? ?? C3")
+        assert_writable(rip_rel(code, cva, o_l10n + 3, 3, 7), "g_l10n_mgr")
+
+        o_kn = find_unique(code, cva, "0F B7 97 88 01 00 00 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 4C 8B 0D ?? ?? ?? ?? 48 85 C0 4C 0F 45 C8")
+        assert_writable(rip_rel(code, cva, o_kn + 7, 3, 7), "g_knowledge_info_mgr")
+
+        o_nd = find_unique(code, cva, "C8 8B 01 89 45 B7 8B D3 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 85 C0 48 0F 45 C8 8B 01")
+        assert_writable(rip_rel(code, cva, o_nd + 8, 3, 7), "g_node_info_mgr")
+
     def test_dist_binary_zero_patch_imports_and_clean_load_unload():
         asi_path = os.path.join(dist_dir, "NaxFlow.asi")
         assert os.path.isfile(asi_path), f"Missing built binary: {asi_path}"

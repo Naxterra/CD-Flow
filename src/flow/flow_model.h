@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace nax::flow {
 
@@ -153,6 +154,26 @@ private:
     uint32_t completed_loads_ = 0;
 };
 
+struct AreaArtworkLandmark {
+    float x = 0.0f;
+    float z = 0.0f;
+    std::string art_key;
+    std::wstring title;
+    std::wstring desc;
+};
+
+// Returns true when world coordinates are finite, non-zero, and within plausible Pywel bounds.
+bool is_valid_world_coord(float x, float y, float z) noexcept;
+
+// Finds the closest AreaArtworkLandmark by 2D (x, z) distance, or nullptr if landmarks is empty.
+const AreaArtworkLandmark* find_nearest_area_landmark(
+    const std::vector<AreaArtworkLandmark>& landmarks,
+    float x,
+    float z) noexcept;
+
+// Strips simple UI markup tags (such as <br/> or <color=...>) and collapses excess whitespace for overlay display.
+std::wstring sanitize_lore_text(const std::wstring& raw);
+
 struct FlowDiagnostics {
     bool symbols_ready = false;
     uint32_t resolved_symbols = 0;
@@ -195,6 +216,12 @@ struct FlowDiagnostics {
     bool resource_loader_found = false;
     uint32_t resource_loader_offset = 0;
     uint32_t resource_loader_workers = 0;
+
+    std::string loading_art_key;
+    std::wstring loading_area_title;
+    std::wstring loading_area_desc;
+    uint32_t art_index_count = 0;
+    uint32_t area_landmark_count = 0;
 };
 
 } // namespace nax::flow

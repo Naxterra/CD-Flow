@@ -1,6 +1,7 @@
 #include "flow_model.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace nax::flow {
@@ -301,6 +302,75 @@ LoadTickOutput LoadingBoostStateMachine::update(
         out.boost_action = BoostAction::Restore;
     }
 
+    return out;
+}
+
+bool is_valid_world_coord(float x, float y, float z) noexcept {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
+        return false;
+    }
+    constexpr float kMaxAbsCoord = 1.0e7f;
+    if (std::fabs(x) > kMaxAbsCoord || std::fabs(y) > kMaxAbsCoord || std::fabs(z) > kMaxAbsCoord) {
+        return false;
+    }
+    return (std::fabs(x) + std::fabs(y) + std::fabs(z)) > 1.0e-3f;
+}
+
+const AreaArtworkLandmark* find_nearest_area_landmark(
+    const std::vector<AreaArtworkLandmark>& landmarks,
+    float x,
+    float z) noexcept {
+    if (landmarks.empty() || !std::isfinite(x) || !std::isfinite(z)) {
+        return nullptr;
+    }
+    const AreaArtworkLandmark* best = nullptr;
+    double best_d2 = std::numeric_limits<double>::max();
+    for (const AreaArtworkLandmark& lm : landmarks) {
+        const double dx = static_cast<double>(lm.x) - static_cast<double>(x);
+        const double dz = static_cast<double>(lm.z) - static_cast<double>(z);
+        const double d2 = dx * dx + dz * dz;
+        if (d2 < best_d2) {
+            best_d2 = d2;
+            best = &lm;
+        }
+    }
+    return best;
+}
+
+std::wstring sanitize_lore_text(const std::wstring& raw) {
+    std::wstring out;
+    out.reserve(raw.size());
+    bool in_tag = false;
+    bool last_space = true;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        const wchar_t c = raw[i];
+        if (c == L'<') {
+            in_tag = true;
+            if (!last_space) {
+                out.push_back(L' ');
+                last_space = true;
+            }
+            continue;
+        }
+        if (in_tag) {
+            if (c == L'>') {
+                in_tag = false;
+            }
+            continue;
+        }
+        if (c == L'\r' || c == L'\n' || c == L'\t' || c == L' ') {
+            if (!last_space) {
+                out.push_back(L' ');
+                last_space = true;
+            }
+        } else {
+            out.push_back(c);
+            last_space = false;
+        }
+    }
+    while (!out.empty() && out.back() == L' ') {
+        out.pop_back();
+    }
     return out;
 }
 

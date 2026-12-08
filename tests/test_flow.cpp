@@ -1,5 +1,6 @@
 #include "flow_config.h"
 #include "flow_model.h"
+#include "flow_paz_art.h"
 #include "hotkey_chord.h"
 
 #include <windows.h>
@@ -419,6 +420,201 @@ void dialogue_fast_forward_gating_and_config_round_trip_restore_outside_dialogue
     require_true(ser.find("DialogueFastForwardSpeed=20") != std::string::npos, "Serialized INI missing clamped DialogueFastForwardSpeed=20.");
 }
 
+void paz_pamt_parser_decodes_trie_and_rejects_truncated_buffers() {
+    auto push_u32 = [](std::vector<uint8_t>& v, uint32_t x) {
+        v.push_back(static_cast<uint8_t>(x & 0xFFu));
+        v.push_back(static_cast<uint8_t>((x >> 8) & 0xFFu));
+        v.push_back(static_cast<uint8_t>((x >> 16) & 0xFFu));
+        v.push_back(static_cast<uint8_t>((x >> 24) & 0xFFu));
+    };
+
+    // Build a minimal synthetic .pamt with 1 paz, 2 folders (ui/splashscreen, ui/texture/image/knowledgeimage), 2 files.
+    std::vector<uint8_t> ftrie;
+    const std::string f0 = "ui/";
+    const std::string f1 = "splashscreen";
+    const std::string f2 = "texture/image/knowledgeimage";
+    // node 0 @ 0: delta=0, len=3, "ui/"
+    ftrie.push_back(0);
+    ftrie.push_back(static_cast<uint8_t>(f0.size()));
+    ftrie.insert(ftrie.end(), f0.begin(), f0.end());
+    // node 1 @ 5: delta=5 (parent=0), len=12, "splashscreen"
+    const uint32_t off_f1 = static_cast<uint32_t>(ftrie.size());
+    ftrie.push_back(static_cast<uint8_t>(off_f1));
+    ftrie.push_back(static_cast<uint8_t>(f1.size()));
+    ftrie.insert(ftrie.end(), f1.begin(), f1.end());
+    // node 2 @ 19: delta=19 (parent=0), len=28, "texture/image/knowledgeimage"
+    const uint32_t off_f2 = static_cast<uint32_t>(ftrie.size());
+    ftrie.push_back(static_cast<uint8_t>(off_f2));
+    ftrie.push_back(static_cast<uint8_t>(f2.size()));
+    ftrie.insert(ftrie.end(), f2.begin(), f2.end());
+
+    std::vector<uint8_t> ntrie;
+    const std::string n0 = "SplashScreen_0";
+    const std::string n1 = "CD_KnowledgeImage_Knowledge_Node_Hernand";
+    ntrie.push_back(0);
+    ntrie.push_back(static_cast<uint8_t>(n0.size()));
+    ntrie.insert(ntrie.end(), n0.begin(), n0.end());
+    const uint32_t off_n1 = static_cast<uint32_t>(ntrie.size());
+    ntrie.push_back(0);
+    ntrie.push_back(static_cast<uint8_t>(n1.size()));
+    ntrie.insert(ntrie.end(), n1.begin(), n1.end());
+
+    std::vector<uint8_t> pamt;
+    push_u32(pamt, 1u); // uid
+    push_u32(pamt, 1u); // paz_cnt
+    push_u32(pamt, 0u); // ts
+    push_u32(pamt, 0u); push_u32(pamt, 0u); push_u32(pamt, 1024u); // paz[0]
+    push_u32(pamt, static_cast<uint32_t>(ftrie.size()));
+    pamt.insert(pamt.end(), ftrie.begin(), ftrie.end());
+    push_u32(pamt, static_cast<uint32_t>(ntrie.size()));
+    pamt.insert(pamt.end(), ntrie.begin(), ntrie.end());
+    push_u32(pamt, 2u); // folder count
+    push_u32(pamt, 0u); push_u32(pamt, off_f1); push_u32(pamt, 0u); push_u32(pamt, 1u);
+    push_u32(pamt, 0u); push_u32(pamt, off_f2); push_u32(pamt, 1u); push_u32(pamt, 1u);
+    push_u32(pamt, 2u); // file count
+    // file 0: splashscreen_0 in paz 2
+    push_u32(pamt, 0u); push_u32(pamt, 0x1000u); push_u32(pamt, 934364u); push_u32(pamt, 934364u); push_u32(pamt, 2u);
+    // file 1: knowledge_node_hernand in paz 3
+    push_u32(pamt, off_n1); push_u32(pamt, 0x2000u); push_u32(pamt, 131200u); push_u32(pamt, 131200u); push_u32(pamt, 3u);
+
+    std::unordered_map<std::string, nax::flow::PazArtEntry> out;
+    require_true(nax::flow::parse_pamt_art_entries(pamt.data(), pamt.size(), L"C:\\Game\\0012", out),
+        "Synthetic .pamt must parse cleanly.");
+    require_true(out.size() == 2u, "Synthetic .pamt must yield 2 artwork entries.");
+    require_true(out.count("splashscreen_0") == 1u && out["splashscreen_0"].is_png &&
+                 out["splashscreen_0"].paz_path == L"C:\\Game\\0012\\2.paz",
+        "splashscreen_0 entry must lowercase key, mark PNG, and resolve paz 2.");
+    require_true(out.count("cd_knowledgeimage_knowledge_node_hernand") == 1u &&
+                 !out["cd_knowledgeimage_knowledge_node_hernand"].is_png &&
+                 out["cd_knowledgeimage_knowledge_node_hernand"].offset == 0x2000u,
+        "knowledgeimage entry must lowercase key and preserve offset.");
+
+    // Truncated buffer must fail cleanly without reading out of bounds.
+    std::unordered_map<std::string, nax::flow::PazArtEntry> bad_out;
+    require_true(!nax::flow::parse_pamt_art_entries(pamt.data(), pamt.size() / 2u, L"C:\\Game\\0012", bad_out),
+        "Truncated .pamt buffer must be rejected.");
+}
+
+void lz4_block_decompressor_handles_literals_rle_matches_and_rejects_corrupt_input() {
+    // LZ4 block: 2 literals ("AB"), then match offset=2, match_len=4+2=6 -> "ABABABAB".
+    const uint8_t valid_block[] = {0x22, 'A', 'B', 0x02, 0x00};
+    uint8_t out[16]{};
+    size_t written = 0;
+    require_true(nax::flow::lz4_decompress_block(valid_block, sizeof(valid_block), out, sizeof(out), written),
+        "Valid LZ4 overlapping RLE block must decompress.");
+    require_true(written == 8u && std::string(reinterpret_cast<const char*>(out), written) == "ABABABAB",
+        "LZ4 overlapping match output mismatch.");
+
+    // Zero offset must be rejected.
+    const uint8_t zero_off[] = {0x10, 'A', 0x00, 0x00};
+    require_true(!nax::flow::lz4_decompress_block(zero_off, sizeof(zero_off), out, sizeof(out), written),
+        "LZ4 zero offset must fail cleanly.");
+
+    // Offset beyond output start must be rejected.
+    const uint8_t oob_off[] = {0x10, 'A', 0x05, 0x00};
+    require_true(!nax::flow::lz4_decompress_block(oob_off, sizeof(oob_off), out, sizeof(out), written),
+        "LZ4 out-of-range offset must fail cleanly.");
+
+    // Destination overflow must be rejected.
+    uint8_t tiny[4]{};
+    require_true(!nax::flow::lz4_decompress_block(valid_block, sizeof(valid_block), tiny, sizeof(tiny), written),
+        "LZ4 destination buffer overflow must fail cleanly.");
+
+    // Truncated match-length extension (token low nibble == 15 with no terminating byte < 255) must fail cleanly.
+    const uint8_t trunc_ext[] = {0x1F, 'A', 0x01, 0x00, 0xFF};
+    require_true(!nax::flow::lz4_decompress_block(trunc_ext, sizeof(trunc_ext), out, sizeof(out), written),
+        "LZ4 truncated match-length extension must fail cleanly.");
+}
+
+void dds_dxt1_and_dxt5_decoder_handles_raw_lz4_and_rejects_malformed_headers() {
+    auto make_dds_header = [](uint32_t w, uint32_t h, const char* fourcc) {
+        std::vector<uint8_t> dds(128, 0);
+        std::memcpy(dds.data(), "DDS ", 4);
+        uint32_t sz = 124;
+        std::memcpy(dds.data() + 4, &sz, 4);
+        std::memcpy(dds.data() + 12, &h, 4);
+        std::memcpy(dds.data() + 16, &w, 4);
+        std::memcpy(dds.data() + 84, fourcc, 4);
+        return dds;
+    };
+
+    // Uncompressed 4x4 DXT1 solid red (RGB565 0xF800) with all pixel indices = 0.
+    std::vector<uint8_t> dxt1 = make_dds_header(4, 4, "DXT1");
+    const uint8_t blk1[8] = {0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    dxt1.insert(dxt1.end(), blk1, blk1 + 8);
+    nax::flow::DecodedArtImage img1{};
+    require_true(nax::flow::decode_dds_bgra(dxt1.data(), dxt1.size(), static_cast<uint32_t>(dxt1.size()), img1),
+        "Uncompressed 4x4 DXT1 must decode cleanly.");
+    require_true(img1.valid() && img1.width == 4u && img1.height == 4u, "DXT1 dimensions mismatch.");
+    require_true(img1.bgra[0] == 0u && img1.bgra[1] == 0u && img1.bgra[2] == 255u && img1.bgra[3] == 255u,
+        "DXT1 decoded red pixel BGRA mismatch.");
+
+    // Uncompressed 4x4 DXT1 with c0 <= c1 (3-color + transparent-black mode): c0=0x0000 (black), c1=0xFFFF (white), index 2 -> midpoint ~127, index 3 -> (0,0,0,0).
+    std::vector<uint8_t> dxt1_3c = make_dds_header(4, 4, "DXT1");
+    // Pixel 0 = idx 2 (0b10), Pixel 1 = idx 3 (0b11) -> first byte 0b00001110 = 0x0E.
+    const uint8_t blk1_3c[8] = {0x00, 0x00, 0xFF, 0xFF, 0x0E, 0x00, 0x00, 0x00};
+    dxt1_3c.insert(dxt1_3c.end(), blk1_3c, blk1_3c + 8);
+    nax::flow::DecodedArtImage img1_3c{};
+    require_true(nax::flow::decode_dds_bgra(dxt1_3c.data(), dxt1_3c.size(), static_cast<uint32_t>(dxt1_3c.size()), img1_3c),
+        "DXT1 3-color mode block must decode cleanly.");
+    require_true(img1_3c.bgra[0] == 127u && img1_3c.bgra[1] == 127u && img1_3c.bgra[2] == 127u && img1_3c.bgra[3] == 255u,
+        "DXT1 c0<=c1 index 2 must decode to exact midpoint (127,127,127,255).");
+    require_true(img1_3c.bgra[4] == 0u && img1_3c.bgra[5] == 0u && img1_3c.bgra[6] == 0u && img1_3c.bgra[7] == 0u,
+        "DXT1 c0<=c1 index 3 must decode to transparent black (0,0,0,0).");
+
+    // LZ4-compressed 4x4 DXT5 solid green (RGB565 0x07E0) with alpha=0x80.
+    std::vector<uint8_t> dxt5 = make_dds_header(4, 4, "DXT5");
+    // Raw 16-byte DXT5 block encoded as a single LZ4 literal-only sequence: token 0xF0 + extra 1 = 16 literals.
+    const uint8_t lz4_dxt5[] = {
+        0xF0, 0x01,
+        0x80, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xE0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
+    };
+    // Note: 128 + 18 = 146 > 144, so test with 8x4 DXT5 (orig=128+32=160) using LZ4 match copy for second block.
+    std::vector<uint8_t> dxt5_8x4 = make_dds_header(8, 4, "DXT5");
+    const uint8_t lz4_8x4[] = {
+        0xFC, 0x01, // 16 literals, match_len = 12 + 4 = 16
+        0x80, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0xE0, 0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x10, 0x00  // offset 16 -> duplicates the 16-byte block
+    };
+    dxt5_8x4.insert(dxt5_8x4.end(), lz4_8x4, lz4_8x4 + sizeof(lz4_8x4));
+    nax::flow::DecodedArtImage img5{};
+    require_true(nax::flow::decode_dds_bgra(dxt5_8x4.data(), dxt5_8x4.size(), 128u + 32u, img5),
+        "LZ4-compressed 8x4 DXT5 must decompress and decode cleanly.");
+    require_true(img5.valid() && img5.width == 8u && img5.height == 4u, "DXT5 dimensions mismatch.");
+    require_true(img5.bgra[0] == 0u && img5.bgra[1] == 255u && img5.bgra[2] == 0u && img5.bgra[3] == 0x80u,
+        "DXT5 decoded green/alpha pixel mismatch.");
+
+    // Malformed / unsupported FourCC must fail cleanly.
+    std::vector<uint8_t> bad_dds = make_dds_header(4, 4, "BC7 ");
+    nax::flow::DecodedArtImage bad_img{};
+    require_true(!nax::flow::decode_dds_bgra(bad_dds.data(), bad_dds.size(), static_cast<uint32_t>(bad_dds.size()), bad_img),
+        "Unsupported DDS FourCC must fail cleanly.");
+}
+
+void area_landmark_selection_lore_sanitization_and_artwork_cover_config_round_trip() {
+    require_true(!nax::flow::is_valid_world_coord(0.0f, 0.0f, 0.0f), "Origin (0,0,0) must be treated as invalid coord.");
+    require_true(nax::flow::is_valid_world_coord(12500.0f, 400.0f, -8200.0f), "Valid Pywel coord must pass.");
+
+    std::vector<nax::flow::AreaArtworkLandmark> lms{
+        {1000.0f, 1000.0f, "cd_knowledgeimage_knowledge_node_hernand", L"Hernand", L"A bustling town."},
+        {-5000.0f, 8000.0f, "cd_knowledgeimage_knowledge_node_pailune", L"Pailune", L"A northern bastion."},
+    };
+    const auto* nearest = nax::flow::find_nearest_area_landmark(lms, -4800.0f, 7900.0f);
+    require_true(nearest != nullptr && nearest->title == L"Pailune", "Nearest landmark must select Pailune.");
+
+    const std::wstring clean = nax::flow::sanitize_lore_text(L"  First line<br/><color=#fff>Second</color>   line\r\n");
+    require_true(clean == L"First line Second line", "Lore tag sanitization mismatch.");
+
+    auto cfg = nax::flow::default_config();
+    require_true(cfg.loading_artwork_cover, "LoadingArtworkCover should default to enabled.");
+    nax::flow::parse_config_string("[LoadingUI]\r\nLoadingArtworkCover=0\r\nShowLoadingCover=1\r\n", cfg);
+    require_true(!cfg.loading_artwork_cover && cfg.show_loading_cover, "Parsed LoadingUI flags mismatch.");
+    const std::string ser = nax::flow::serialize_config(cfg);
+    require_true(ser.find("LoadingArtworkCover=0") != std::string::npos, "Serialized INI missing LoadingArtworkCover=0.");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -443,6 +639,10 @@ int main(int argc, char** argv) {
     run_test("fast_loading_sequence_predicate_gates_on_stage22_pso_actors_and_handle", &fast_loading_sequence_predicate_gates_on_stage22_pso_actors_and_handle);
     run_test("multi_key_modifier_hotkeys_parse_format_reject_unsafe_and_match_exact_edges", &multi_key_modifier_hotkeys_parse_format_reject_unsafe_and_match_exact_edges);
     run_test("dialogue_fast_forward_gating_and_config_round_trip_restore_outside_dialogues", &dialogue_fast_forward_gating_and_config_round_trip_restore_outside_dialogues);
+    run_test("paz_pamt_parser_decodes_trie_and_rejects_truncated_buffers", &paz_pamt_parser_decodes_trie_and_rejects_truncated_buffers);
+    run_test("lz4_block_decompressor_handles_literals_rle_matches_and_rejects_corrupt_input", &lz4_block_decompressor_handles_literals_rle_matches_and_rejects_corrupt_input);
+    run_test("dds_dxt1_and_dxt5_decoder_handles_raw_lz4_and_rejects_malformed_headers", &dds_dxt1_and_dxt5_decoder_handles_raw_lz4_and_rejects_malformed_headers);
+    run_test("area_landmark_selection_lore_sanitization_and_artwork_cover_config_round_trip", &area_landmark_selection_lore_sanitization_and_artwork_cover_config_round_trip);
 
     std::printf("Nax-Flow unit tests: %d passed, %d failed.\n", g_passed, g_failed);
     return g_failed ? 1 : 0;

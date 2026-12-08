@@ -2,6 +2,7 @@
 
 #include "flow_config.h"
 #include "flow_model.h"
+#include "flow_paz_art.h"
 
 #include <windows.h>
 
@@ -15,7 +16,7 @@ namespace nax::flow {
 
 class FlowOverlay {
 public:
-    bool start(HMODULE module_handle, const FlowConfig& initial_cfg, std::wstring ini_path);
+    bool start(HMODULE module_handle, const FlowConfig& initial_cfg, std::wstring ini_path, PazArtArchive* art_archive = nullptr);
     void stop();
 
     void toggle_visibility();
@@ -69,6 +70,8 @@ private:
     void position_window(HWND hwnd);
     void position_toast_window(HWND hwnd);
     void update_cover_window();
+    void ensure_cover_art_loaded(const std::string& art_key);
+    void release_cover_art_bitmap() noexcept;
     void clamp_scroll(HWND hwnd) noexcept;
     void commit_edit(bool save_now, bool play_sound);
 
@@ -90,6 +93,7 @@ private:
     void finish_commit_unlocked(const FlowConfig& copy, bool save_now, bool play_sound, bool audio);
 
     HMODULE module_ = nullptr;
+    PazArtArchive* art_archive_ = nullptr;
     HANDLE thread_ = nullptr;
     std::atomic<DWORD> thread_id_{0};
     std::atomic<HWND> hwnd_{nullptr};
@@ -124,6 +128,13 @@ private:
     int scrollbar_drag_offset_y_ = 0;
     POINT drag_offset_{};
     std::vector<HitRect> hits_;
+
+    // UI-thread-only cached bitmap for the fullscreen codex loading cover.
+    HBITMAP cover_art_bmp_ = nullptr;
+    std::string cover_art_key_;
+    uint32_t cover_art_w_ = 0;
+    uint32_t cover_art_h_ = 0;
+    bool cover_fullscreen_mode_ = false;
 };
 
 } // namespace nax::flow

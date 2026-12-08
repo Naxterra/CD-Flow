@@ -2,6 +2,7 @@
 
 #include "flow_config.h"
 #include "flow_model.h"
+#include "flow_paz_art.h"
 
 #include <windows.h>
 
@@ -66,6 +67,10 @@ struct ResolvedFlowSymbols {
 
     uintptr_t resource_loader_vftable = 0;
 
+    void** g_l10n_mgr = nullptr;
+    void** g_knowledge_info_mgr = nullptr;
+    void** g_node_info_mgr = nullptr;
+
     uint32_t resolved_core_count = 0;
     uint32_t total_core_count = 14;
 
@@ -126,6 +131,7 @@ public:
 
     FlowDiagnostics get_diagnostics() const noexcept;
     const ResolvedFlowSymbols& symbols() const noexcept { return syms_; }
+    PazArtArchive& art_archive() noexcept { return art_archive_; }
 
 private:
     bool resolve_symbols();
@@ -144,6 +150,8 @@ private:
     void reconcile_active_boosts(const FlowConfig& cfg);
     void ensure_terrain_vtable_hooked(const FlowConfig& cfg);
     void sync_mfplat_startup_skip(const FlowConfig& cfg, bool disarm_permanently);
+    void ensure_area_landmarks_cached();
+    void update_active_loading_area(const FlowConfig& cfg, bool world_entered, uint64_t now_ms);
 
     static DWORD WINAPI prewarm_thread_proc(LPVOID param);
     void run_asset_prewarm();
@@ -198,7 +206,21 @@ private:
     std::atomic<uint64_t> prewarm_bytes_{0};
     std::atomic<uint64_t> prewarm_ms_{0};
     uint32_t prewarm_cap_mb_ = kDefaultPrewarmCapMb;
+    bool prewarm_disk_assets_ = true;
     HANDLE prewarm_thread_ = nullptr;
+
+    PazArtArchive art_archive_{};
+    bool area_landmarks_loaded_ = false;
+    uint64_t last_landmark_build_attempt_ms_ = 0;
+    uint64_t last_area_poll_ms_ = 0;
+    bool has_last_player_pos_ = false;
+    float last_player_x_ = 0.0f;
+    float last_player_y_ = 0.0f;
+    float last_player_z_ = 0.0f;
+    std::vector<AreaArtworkLandmark> area_landmarks_;
+    std::string active_loading_art_key_;
+    std::wstring active_loading_area_title_;
+    std::wstring active_loading_area_desc_;
 
     mutable std::mutex boost_mu_;
 };

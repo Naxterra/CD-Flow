@@ -170,10 +170,11 @@ DWORD WINAPI worker_thread_proc(LPVOID) {
 
     // Initialize symbols, apply early worker thread limit, suppress splash, and launch archive preloading immediately.
     g_bridge.initialize(g_cfg, game_root);
-    g_overlay.start(g_self_module, g_cfg, g_ini_path);
+    g_overlay.start(g_self_module, g_cfg, g_ini_path, &g_bridge.art_archive());
     sync_hotkeys_to_hw();
 
     bool pending_mtime_sync = false;
+    bool prev_loading_active = false;
     while (!g_stop_requested.load(std::memory_order_acquire)) {
         const uint64_t now_ms = GetTickCount64();
 
@@ -245,7 +246,11 @@ DWORD WINAPI worker_thread_proc(LPVOID) {
             }
         }
 
-        if (now_ms >= g_last_diag_push_ms && (now_ms - g_last_diag_push_ms) >= 120u) {
+        const bool now_loading_active = g_bridge.is_loading_active();
+        const bool loading_edge = (now_loading_active != prev_loading_active);
+        prev_loading_active = now_loading_active;
+
+        if (loading_edge || (now_ms >= g_last_diag_push_ms && (now_ms - g_last_diag_push_ms) >= 120u)) {
             g_last_diag_push_ms = now_ms;
             g_overlay.update_diagnostics(g_bridge.get_diagnostics(), g_bridge.find_game_window());
             nax::Logger::instance().flush_if_dirty();

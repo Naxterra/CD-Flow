@@ -6,8 +6,8 @@
 
 namespace nax::flow {
 
-inline constexpr const char* kFlowVersionA = "v1.5.1";
-inline constexpr const wchar_t* kFlowVersionW = L"v1.5.1";
+inline constexpr const char* kFlowVersionA = "v1.6.0";
+inline constexpr const wchar_t* kFlowVersionW = L"v1.6.0";
 
 enum class UiLanguage : uint8_t {
     English = 0,
@@ -75,6 +75,7 @@ struct FlowConfig {
     int dialogue_fast_forward_speed = kDefaultDialogueFastForwardSpeed;
 
     // [LoadingUI]
+    bool loading_artwork_cover = true;
     bool show_loading_cover = false;
     bool ready_sound = true;
     bool flash_when_ready = false;
