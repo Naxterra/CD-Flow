@@ -2628,15 +2628,24 @@ void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_en
         return;
     }
 
-    // During a loading screen: prefer destination coordinates in LoadingManager (+0x240/+0x244/+0x248),
-    // falling back to the last known gameplay position, and finally to splashscreen_0 on initial boot.
+    // During a loading screen: Pass 1 of Continue (map_id == 0) and Load Save (map_id == 1) use a void/transition
+    // map whose origin sits near Navra Island; show splashscreen_0 until the real world map (map_id >= 2) starts.
+    LoadingFlagsDiag lf{};
+    seh_read_loading_flags(syms_, lf);
+    const bool is_transition_map = lf.has_flags && (lf.map_id == 0u || lf.map_id == 1u);
+
     float target_x = 0.0f, target_y = 0.0f, target_z = 0.0f;
-    bool have_coord = seh_read_loading_target_pos(syms_, target_x, target_y, target_z);
-    if (!have_coord && has_last_player_pos_) {
-        target_x = last_player_x_;
-        target_y = last_player_y_;
-        target_z = last_player_z_;
-        have_coord = true;
+    bool have_dest = false;
+    bool have_coord = false;
+    if (!is_transition_map) {
+        have_dest = seh_read_loading_target_pos(syms_, target_x, target_y, target_z);
+        have_coord = have_dest;
+        if (!have_coord && has_last_player_pos_) {
+            target_x = last_player_x_;
+            target_y = last_player_y_;
+            target_z = last_player_z_;
+            have_coord = true;
+        }
     }
 
     std::string chosen_key;
@@ -2664,9 +2673,10 @@ void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_en
         active_loading_area_desc_ = std::move(chosen_desc);
     }
     if (changed && !chosen_key.empty()) {
-        Logger::instance().info("Loading cover artwork selected: key=%s (source=%s).",
+        Logger::instance().info("Loading cover artwork selected: key=%s (source=%s, map=0x%X).",
             chosen_key.c_str(),
-            have_coord ? (seh_read_loading_target_pos(syms_, target_x, target_y, target_z) ? "dest" : "lastPos") : "splash");
+            have_dest ? "dest" : (have_coord ? "lastPos" : "splash"),
+            lf.has_flags ? lf.map_id : 0xFFu);
     }
 }
 
