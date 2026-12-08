@@ -156,7 +156,9 @@ private:
 
 struct AreaArtworkLandmark {
     float x = 0.0f;
+    float y = 0.0f;
     float z = 0.0f;
+    bool is_sky_island = false;
     std::string art_key;
     std::wstring title;
     std::wstring desc;
@@ -165,10 +167,12 @@ struct AreaArtworkLandmark {
 // Returns true when world coordinates are finite, non-zero, and within plausible Pywel bounds.
 bool is_valid_world_coord(float x, float y, float z) noexcept;
 
-// Finds the closest AreaArtworkLandmark by 2D (x, z) distance, or nullptr if landmarks is empty.
+// Finds the closest AreaArtworkLandmark by 3D (x, y, z) distance (filtering out sky-island nodes
+// when the target altitude is far below them), or nullptr if landmarks is empty.
 const AreaArtworkLandmark* find_nearest_area_landmark(
     const std::vector<AreaArtworkLandmark>& landmarks,
     float x,
+    float y,
     float z) noexcept;
 
 // Strips simple UI markup tags (such as <br/> or <color=...>) and collapses excess whitespace for overlay display.

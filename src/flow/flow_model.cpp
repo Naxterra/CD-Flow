@@ -138,7 +138,7 @@ bool should_arm_pass1_terrain_skip(
            load_pass == 1u &&
            max_stage_seen_in_load < 17u &&
            has_map_id &&
-           map_id == 0u;
+           (map_id == 0u || map_id == 3u);
 }
 
 Pass1TerrainHookDecision evaluate_pass1_terrain_hook_call(
@@ -319,16 +319,21 @@ bool is_valid_world_coord(float x, float y, float z) noexcept {
 const AreaArtworkLandmark* find_nearest_area_landmark(
     const std::vector<AreaArtworkLandmark>& landmarks,
     float x,
+    float y,
     float z) noexcept {
-    if (landmarks.empty() || !std::isfinite(x) || !std::isfinite(z)) {
+    if (landmarks.empty() || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) {
         return nullptr;
     }
     const AreaArtworkLandmark* best = nullptr;
     double best_d2 = std::numeric_limits<double>::max();
     for (const AreaArtworkLandmark& lm : landmarks) {
+        if (lm.is_sky_island && std::fabs(static_cast<double>(lm.y) - static_cast<double>(y)) > 10000.0) {
+            continue;
+        }
         const double dx = static_cast<double>(lm.x) - static_cast<double>(x);
+        const double dy = static_cast<double>(lm.y) - static_cast<double>(y);
         const double dz = static_cast<double>(lm.z) - static_cast<double>(z);
-        const double d2 = dx * dx + dz * dz;
+        const double d2 = dx * dx + dy * dy + dz * dz;
         if (d2 < best_d2) {
             best_d2 = d2;
             best = &lm;

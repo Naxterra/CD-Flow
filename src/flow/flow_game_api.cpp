@@ -2581,7 +2581,9 @@ void FlowBridge::ensure_area_landmarks_cached() {
         }
         AreaArtworkLandmark lm{};
         lm.x = nx;
+        lm.y = ny;
         lm.z = nz;
+        lm.is_sky_island = (it->second.art_key.find("abyssone_") != std::string::npos);
         lm.art_key = it->second.art_key;
         lm.title = it->second.title;
         lm.desc = it->second.desc;
@@ -2651,11 +2653,16 @@ void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_en
     std::string chosen_key;
     std::wstring chosen_title;
     std::wstring chosen_desc;
+    double matched_dist = -1.0;
     if (have_coord && !area_landmarks_.empty()) {
-        if (const AreaArtworkLandmark* best = find_nearest_area_landmark(area_landmarks_, target_x, target_z)) {
+        if (const AreaArtworkLandmark* best = find_nearest_area_landmark(area_landmarks_, target_x, target_y, target_z)) {
             chosen_key = best->art_key;
             chosen_title = best->title;
             chosen_desc = best->desc;
+            const double dx = static_cast<double>(best->x) - static_cast<double>(target_x);
+            const double dy = static_cast<double>(best->y) - static_cast<double>(target_y);
+            const double dz = static_cast<double>(best->z) - static_cast<double>(target_z);
+            matched_dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         }
     }
     if (chosen_key.empty() && art_archive_.has_art("splashscreen_0")) {
@@ -2673,10 +2680,14 @@ void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_en
         active_loading_area_desc_ = std::move(chosen_desc);
     }
     if (changed && !chosen_key.empty()) {
-        Logger::instance().info("Loading cover artwork selected: key=%s (source=%s, map=0x%X).",
+        Logger::instance().info("Loading cover artwork selected: key=%s (source=%s, map=0x%X, pos=(%.0f,%.0f,%.0f), dist=%.0f).",
             chosen_key.c_str(),
             have_dest ? "dest" : (have_coord ? "lastPos" : "splash"),
-            lf.has_flags ? lf.map_id : 0xFFu);
+            lf.has_flags ? lf.map_id : 0xFFu,
+            static_cast<double>(target_x),
+            static_cast<double>(target_y),
+            static_cast<double>(target_z),
+            matched_dist);
     }
 }
 

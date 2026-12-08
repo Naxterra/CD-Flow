@@ -242,7 +242,8 @@ void pass1_terrain_skip_and_pass_wrap_strictly_guard_pass2_and_fast_travel() {
     require_true(nax::flow::should_arm_pass1_terrain_skip(true, true, true, false, 1, 1, 13, true, 0), "Pass 1 map 0 stage 13 must allow arming.");
     require_true(nax::flow::should_arm_pass1_terrain_skip(true, true, true, false, 1, 1, 16, true, 0), "Pass 1 map 0 stage 16 must allow arming.");
     require_true(!nax::flow::should_arm_pass1_terrain_skip(true, true, true, false, 1, 1, 13, false, 0), "Unreadable map_id must fail closed.");
-    require_true(!nax::flow::should_arm_pass1_terrain_skip(true, true, true, false, 1, 1, 13, true, 3), "Real world map (map_id=3) must never arm.");
+    require_true(nax::flow::should_arm_pass1_terrain_skip(true, true, true, false, 1, 1, 13, true, 3), "Pass 1 transition map (map_id=3) stage 13 must allow arming.");
+    require_true(!nax::flow::should_arm_pass1_terrain_skip(true, true, true, false, 1, 1, 13, true, 1), "Real Pywel world map (map_id=1) must never arm.");
     require_true(!nax::flow::should_arm_pass1_terrain_skip(false, true, true, false, 1, 1, 13, true, 0), "Disabled mod must never arm.");
     require_true(!nax::flow::should_arm_pass1_terrain_skip(true, false, true, false, 1, 1, 13, true, 0), "Disabled feature must never arm.");
     require_true(!nax::flow::should_arm_pass1_terrain_skip(true, true, false, false, 1, 1, 13, true, 0), "Not-loading must never arm.");
@@ -598,11 +599,13 @@ void area_landmark_selection_lore_sanitization_and_artwork_cover_config_round_tr
     require_true(nax::flow::is_valid_world_coord(12500.0f, 400.0f, -8200.0f), "Valid Pywel coord must pass.");
 
     std::vector<nax::flow::AreaArtworkLandmark> lms{
-        {1000.0f, 1000.0f, "cd_knowledgeimage_knowledge_node_hernand", L"Hernand", L"A bustling town."},
-        {-5000.0f, 8000.0f, "cd_knowledgeimage_knowledge_node_pailune", L"Pailune", L"A northern bastion."},
+        {1000.0f, 100.0f, 1000.0f, false, "cd_knowledgeimage_knowledge_node_hernand", L"Hernand", L"A bustling town."},
+        {-5000.0f, 200.0f, 8000.0f, false, "cd_knowledgeimage_knowledge_node_pailune", L"Pailune", L"A northern bastion."},
+        {-4800.0f, 80000.0f, 7900.0f, true, "cd_knowledgeimage_knowledge_node_abyssone_0002", L"Abyss Sky Island", L"Floating above."},
     };
-    const auto* nearest = nax::flow::find_nearest_area_landmark(lms, -4800.0f, 7900.0f);
-    require_true(nearest != nullptr && nearest->title == L"Pailune", "Nearest landmark must select Pailune.");
+    const auto* nearest = nax::flow::find_nearest_area_landmark(lms, -4800.0f, 250.0f, 7900.0f);
+    require_true(nearest != nullptr && nearest->title == L"Pailune",
+        "Nearest landmark must select ground Pailune and ignore overhead sky-island abyssone node.");
 
     const std::wstring clean = nax::flow::sanitize_lore_text(L"  First line<br/><color=#fff>Second</color>   line\r\n");
     require_true(clean == L"First line Second line", "Lore tag sanitization mismatch.");
