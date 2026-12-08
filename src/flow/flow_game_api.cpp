@@ -2628,16 +2628,16 @@ void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_en
         return;
     }
 
-    // During a loading screen: Pass 1 of Continue (map_id == 0) and Load Save (map_id == 1) use a void/transition
-    // map whose origin sits near Navra Island; show splashscreen_0 until the real world map (map_id >= 2) starts.
+    // During a loading screen: map_id == 1 is the Pywel open world; map_id == 0 (boot) and map_id == 3
+    // (Pass 1 transition map) use non-Pywel coordinates near Navra Island, so show splashscreen_0 until map_id == 1.
     LoadingFlagsDiag lf{};
     seh_read_loading_flags(syms_, lf);
-    const bool is_transition_map = lf.has_flags && (lf.map_id == 0u || lf.map_id == 1u);
+    const bool is_pywel_world = lf.has_flags && (lf.map_id == 1u);
 
     float target_x = 0.0f, target_y = 0.0f, target_z = 0.0f;
     bool have_dest = false;
     bool have_coord = false;
-    if (!is_transition_map) {
+    if (is_pywel_world) {
         have_dest = seh_read_loading_target_pos(syms_, target_x, target_y, target_z);
         have_coord = have_dest;
         if (!have_coord && has_last_player_pos_) {
