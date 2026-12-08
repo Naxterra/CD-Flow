@@ -129,8 +129,10 @@ bool seh_read_loc_string(const L10nPoolView& pool, const uint8_t* loc_obj, char*
 }
 
 bool seh_read_knowledge_node_loc(const InfoMgrView& kn_view, uint32_t kn_idx,
-    const uint8_t*& out_name_obj, const uint8_t*& out_loc_title, const uint8_t*& out_loc_desc) noexcept {
+    const uint8_t*& out_name_obj, const uint8_t*& out_image_obj,
+    const uint8_t*& out_loc_title, const uint8_t*& out_loc_desc) noexcept {
     out_name_obj = nullptr;
+    out_image_obj = nullptr;
     out_loc_title = nullptr;
     out_loc_desc = nullptr;
     uint32_t kkey = 0;
@@ -141,6 +143,7 @@ bool seh_read_knowledge_node_loc(const InfoMgrView& kn_view, uint32_t kn_idx,
     __try {
         const auto* detail_ptr = *reinterpret_cast<const uint8_t* const*>(kip + 0x98);
         if (detail_ptr) {
+            out_image_obj = *reinterpret_cast<const uint8_t* const*>(detail_ptr + 0xA0);
             out_loc_title = *reinterpret_cast<const uint8_t* const*>(detail_ptr + 0xA8);
             out_loc_desc = *reinterpret_cast<const uint8_t* const*>(detail_ptr + 0xC8);
         }
@@ -2522,9 +2525,10 @@ void FlowBridge::ensure_area_landmarks_cached() {
     const uint32_t kn_limit = std::min<uint32_t>(kn_view.count, 0xFFFFu);
     for (uint32_t ki = 0; ki < kn_limit; ++ki) {
         const uint8_t* knp = nullptr;
+        const uint8_t* kimg = nullptr;
         const uint8_t* ltitle = nullptr;
         const uint8_t* ldesc = nullptr;
-        if (!seh_read_knowledge_node_loc(kn_view, ki, knp, ltitle, ldesc)) {
+        if (!seh_read_knowledge_node_loc(kn_view, ki, knp, kimg, ltitle, ldesc)) {
             continue;
         }
         size_t klen = 0;
@@ -2536,15 +2540,34 @@ void FlowBridge::ensure_area_landmarks_cached() {
             continue;
         }
         const std::string node_id = kname.substr(10); // strip "Knowledge_" -> "Node_..."
-        const std::string key_primary = "cd_knowledgeimage_" + to_lower_ascii_str(kname);
-        const std::string key_alt = "cd_knowledgeimage_" + to_lower_ascii_str(node_id);
+
+        // Prefer the exact KnowledgeDetail +0xA0 image name (handles towns/castles whose DDS key omits "knowledge_node_").
         std::string matched_key;
-        if (art_archive_.has_art(key_primary)) {
-            matched_key = key_primary;
-        } else if (art_archive_.has_art(key_alt)) {
-            matched_key = key_alt;
-        } else {
-            continue;
+        size_t imglen = 0;
+        if (kimg && seh_read_pa_string(kimg, str_buf, sizeof(str_buf), imglen)) {
+            std::string raw_img = to_lower_ascii_str(std::string(str_buf, imglen));
+            const size_t slash = raw_img.find_last_of("/\\");
+            if (slash != std::string::npos) {
+                raw_img = raw_img.substr(slash + 1);
+            }
+            const size_t dot = raw_img.find_last_of('.');
+            if (dot != std::string::npos) {
+                raw_img = raw_img.substr(0, dot);
+            }
+            if (!raw_img.empty() && art_archive_.has_art(raw_img)) {
+                matched_key = std::move(raw_img);
+            }
+        }
+        if (matched_key.empty()) {
+            const std::string key_primary = "cd_knowledgeimage_" + to_lower_ascii_str(kname);
+            const std::string key_alt = "cd_knowledgeimage_" + to_lower_ascii_str(node_id);
+            if (art_archive_.has_art(key_primary)) {
+                matched_key = key_primary;
+            } else if (art_archive_.has_art(key_alt)) {
+                matched_key = key_alt;
+            } else {
+                continue;
+            }
         }
 
         size_t tlen = 0;
