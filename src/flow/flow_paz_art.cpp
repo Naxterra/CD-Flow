@@ -358,6 +358,11 @@ bool parse_pamt_art_entries(
             if (comp_sz == 0u || orig_sz == 0u || comp_sz > kMaxArtReadBytes || orig_sz > kMaxArtReadBytes) {
                 continue;
             }
+            // Only index opaque 512x512 DXT1 scenic cards (131,200 bytes) from knowledgeimage;
+            // skip 262,272-byte DXT5 transparent map icons and 1 MB UI glyphs so every card is full-bleed artwork.
+            if (!tr.is_png && orig_sz != 131200u) {
+                continue;
+            }
             const auto nit = nnodes.find(name_off);
             if (nit == nnodes.end() || nit->second.empty()) {
                 continue;
