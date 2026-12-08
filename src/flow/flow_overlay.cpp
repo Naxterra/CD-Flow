@@ -293,7 +293,8 @@ DWORD WINAPI FlowOverlay::ui_thread_proc(LPVOID param) {
         nullptr, nullptr, self->module_, self);
 
     if (!hw) {
-        self->release_cover_art_bitmap();
+        self->release_cover_backbuffer();
+    self->release_cover_art_bitmap();
     if (chw && IsWindow(chw)) DestroyWindow(chw);
         if (thw && IsWindow(thw)) DestroyWindow(thw);
         UnregisterClassW(kCoverClassName, self->module_);
@@ -324,6 +325,7 @@ DWORD WINAPI FlowOverlay::ui_thread_proc(LPVOID param) {
         DispatchMessageW(&msg);
     }
 
+    self->release_cover_backbuffer();
     self->release_cover_art_bitmap();
     if (chw && IsWindow(chw)) DestroyWindow(chw);
     if (thw && IsWindow(thw)) DestroyWindow(thw);
@@ -442,6 +444,17 @@ void FlowOverlay::release_cover_art_bitmap() noexcept {
     cover_art_h_ = 0;
 }
 
+void FlowOverlay::release_cover_backbuffer() noexcept {
+    if (cover_back_bmp_) {
+        DeleteObject(cover_back_bmp_);
+        cover_back_bmp_ = nullptr;
+    }
+    cover_back_w_ = 0;
+    cover_back_h_ = 0;
+    cover_scene_dirty_ = true;
+    cover_has_progress_rc_ = false;
+}
+
 void FlowOverlay::ensure_cover_art_loaded(const std::string& art_key) {
     if (art_key == cover_art_key_) {
         return;
@@ -483,11 +496,20 @@ void FlowOverlay::update_cover_window() {
     bool full_art = false;
     bool compact_banner = false;
     HWND game = nullptr;
+    uint8_t cur_stage = 0;
+    uint64_t cur_qsec = 0;
+    std::string cur_art_key;
+    std::wstring cur_title;
     {
         std::lock_guard<std::mutex> lk(mu_);
-        full_art = cfg_.enabled && cfg_.loading_artwork_cover && diag_.in_loading;
+        // Show the fullscreen artwork cover on save/fast-travel loads (skip initial pre-menu boot load total_loads == 0).
+        full_art = cfg_.enabled && cfg_.loading_artwork_cover && diag_.in_loading && diag_.total_loads >= 1u;
         compact_banner = !full_art && cfg_.enabled && cfg_.show_loading_cover && diag_.in_loading;
         game = game_hwnd_;
+        cur_stage = diag_.loading_state;
+        cur_qsec = diag_.active_load_ms / 250u;
+        cur_art_key = diag_.loading_art_key;
+        cur_title = diag_.loading_area_title;
     }
 
     if (full_art) {
@@ -507,6 +529,10 @@ void FlowOverlay::update_cover_window() {
             KillTimer(chw, kTimerCoverPulse);
             ShowWindow(chw, SW_HIDE);
         }
+        release_cover_backbuffer();
+        last_cover_pos_valid_ = false;
+        last_cover_stage_ = 0xFF;
+        last_cover_quarter_sec_ = 0xFFFFFFFFFFFFFFFFull;
         return;
     }
 
@@ -516,40 +542,94 @@ void FlowOverlay::update_cover_window() {
         z_after = main_hw;
     }
 
+    int target_x = 0;
+    int target_y = 0;
+    int target_w = kCoverWidth;
+    int target_h = kCoverHeight;
+    bool have_rect = false;
+
     if (full_art) {
         if (!cover_fullscreen_mode_) {
             SetLayeredWindowAttributes(chw, 0, 255, LWA_ALPHA);
             cover_fullscreen_mode_ = true;
+            cover_scene_dirty_ = true;
+            last_cover_pos_valid_ = false;
         }
         RECT cr{};
         POINT tl{0, 0};
         if (GetClientRect(game, &cr) && (cr.right - cr.left) >= 320 && (cr.bottom - cr.top) >= 240 &&
             ClientToScreen(game, &tl)) {
-            SetWindowPos(chw, z_after, tl.x, tl.y, cr.right - cr.left, cr.bottom - cr.top, SWP_NOACTIVATE);
+            target_x = tl.x;
+            target_y = tl.y;
+            target_w = cr.right - cr.left;
+            target_h = cr.bottom - cr.top;
+            have_rect = true;
         } else {
             RECT wr{};
             if (GetWindowRect(game, &wr)) {
-                SetWindowPos(chw, z_after, wr.left, wr.top, wr.right - wr.left, wr.bottom - wr.top, SWP_NOACTIVATE);
+                target_x = wr.left;
+                target_y = wr.top;
+                target_w = wr.right - wr.left;
+                target_h = wr.bottom - wr.top;
+                have_rect = true;
             }
         }
     } else {
         if (cover_fullscreen_mode_) {
             SetLayeredWindowAttributes(chw, 0, 236, LWA_ALPHA);
             cover_fullscreen_mode_ = false;
+            release_cover_backbuffer();
+            last_cover_pos_valid_ = false;
         }
         RECT area{};
         if (game && IsWindow(game) && GetWindowRect(game, &area)) {
-            const int x = area.left + ((area.right - area.left) - kCoverWidth) / 2;
-            const int y = area.bottom - kCoverHeight - 54;
-            SetWindowPos(chw, z_after, x, y, kCoverWidth, kCoverHeight, SWP_NOACTIVATE);
+            target_x = area.left + ((area.right - area.left) - kCoverWidth) / 2;
+            target_y = area.bottom - kCoverHeight - 54;
+            target_w = kCoverWidth;
+            target_h = kCoverHeight;
+            have_rect = true;
         }
     }
 
-    if (!IsWindowVisible(chw)) {
-        ShowWindow(chw, SW_SHOWNOACTIVATE);
-        SetTimer(chw, kTimerCoverPulse, 100, nullptr);
+    bool geom_changed = false;
+    if (have_rect &&
+        (!last_cover_pos_valid_ ||
+         target_x != last_cover_x_ || target_y != last_cover_y_ ||
+         target_w != last_cover_w_ || target_h != last_cover_h_ ||
+         z_after != last_cover_z_)) {
+        SetWindowPos(chw, z_after, target_x, target_y, target_w, target_h, SWP_NOACTIVATE);
+        last_cover_x_ = target_x;
+        last_cover_y_ = target_y;
+        last_cover_w_ = target_w;
+        last_cover_h_ = target_h;
+        last_cover_z_ = z_after;
+        last_cover_pos_valid_ = true;
+        geom_changed = true;
     }
-    InvalidateRect(chw, nullptr, FALSE);
+
+    const bool just_shown = !IsWindowVisible(chw);
+    if (just_shown) {
+        ShowWindow(chw, SW_SHOWNOACTIVATE);
+        SetTimer(chw, kTimerCoverPulse, 250, nullptr);
+    }
+
+    const bool scene_changed = geom_changed || just_shown ||
+        (cur_art_key != cover_rendered_art_key_) || (cur_title != cover_rendered_title_);
+    const bool progress_changed = (cur_stage != last_cover_stage_) || (cur_qsec != last_cover_quarter_sec_);
+    if (scene_changed) {
+        cover_scene_dirty_ = true;
+        last_cover_stage_ = cur_stage;
+        last_cover_quarter_sec_ = cur_qsec;
+        InvalidateRect(chw, nullptr, FALSE);
+    } else if (progress_changed) {
+        last_cover_stage_ = cur_stage;
+        last_cover_quarter_sec_ = cur_qsec;
+        if (full_art && cover_has_progress_rc_) {
+            InvalidateRect(chw, &cover_progress_rc_, FALSE);
+        } else {
+            InvalidateRect(chw, nullptr, FALSE);
+        }
+    }
 }
 
 void FlowOverlay::clamp_scroll(HWND hwnd) noexcept {
@@ -819,10 +899,6 @@ void FlowOverlay::on_cover_paint(HWND hwnd) {
         return;
     }
 
-    HDC mem_dc = CreateCompatibleDC(dc);
-    HBITMAP back_bmp = CreateCompatibleBitmap(dc, vw, vh);
-    HGDIOBJ old_back = SelectObject(mem_dc, back_bmp);
-
     FlowConfig cfg{};
     FlowDiagnostics diag{};
     {
@@ -838,6 +914,29 @@ void FlowOverlay::on_cover_paint(HWND hwnd) {
     if (cover_fullscreen_mode_) {
         ensure_cover_art_loaded(diag.loading_art_key);
 
+        // Reuse a persistent offscreen backbuffer so timer ticks never reallocate a 20 MB bitmap on ultrawide.
+        if (!cover_back_bmp_ || cover_back_w_ != vw || cover_back_h_ != vh) {
+            release_cover_backbuffer();
+            cover_back_bmp_ = CreateCompatibleBitmap(dc, vw, vh);
+            cover_back_w_ = vw;
+            cover_back_h_ = vh;
+            cover_scene_dirty_ = true;
+        }
+        if (!cover_back_bmp_) {
+            EndPaint(hwnd, &ps);
+            return;
+        }
+
+        if (diag.loading_art_key != cover_rendered_art_key_ ||
+            diag.loading_area_title != cover_rendered_title_ ||
+            diag.loading_area_desc != cover_rendered_desc_ ||
+            cfg.language != cover_rendered_lang_) {
+            cover_scene_dirty_ = true;
+        }
+
+        HDC mem_dc = CreateCompatibleDC(dc);
+        HGDIOBJ old_back = SelectObject(mem_dc, cover_back_bmp_);
+
         // Deep obsidian full-window backdrop (completely masks 20x Stage 22 fast-forward visuals).
         constexpr COLORREF kObsidianBg = RGB(10, 11, 15);
         constexpr COLORREF kCodexCardBg = RGB(18, 20, 26);
@@ -845,16 +944,6 @@ void FlowOverlay::on_cover_paint(HWND hwnd) {
         constexpr COLORREF kCodexBronzeBorder = RGB(96, 78, 52);
         constexpr COLORREF kCodexLoreText = RGB(188, 194, 206);
 
-        HBRUSH bg_br = CreateSolidBrush(kObsidianBg);
-        FillRect(mem_dc, &rc, bg_br);
-        DeleteObject(bg_br);
-
-        HFONT f_kicker = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        HFONT f_heading = CreateFontW(-28, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-        HFONT f_lore = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         HFONT f_meta = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
 
@@ -869,136 +958,179 @@ void FlowOverlay::on_cover_paint(HWND hwnd) {
         const bool has_art = (cover_art_bmp_ != nullptr && cover_art_w_ > 0 && cover_art_h_ > 0);
         const bool is_square_codex = has_art && (cover_art_w_ == cover_art_h_);
 
-        if (is_square_codex) {
-            // Centered horizontal codex card: native crisp 512x512 illustration on the left, area title + lore + progress on the right.
-            const int art_sz = std::min<int>({static_cast<int>(cover_art_w_), 512, std::max<int>(240, vh - 180), std::max<int>(240, (vw - 160) / 2)});
-            const int pad = 28;
-            const int text_col_w = std::clamp<int>(vw - art_sz - 220, 320, 480);
-            const int card_w = pad + art_sz + 32 + text_col_w + pad;
-            const int card_h = pad + art_sz + pad;
-            const int cx = (vw - card_w) / 2;
-            const int cy = (vh - card_h) / 2;
+        auto paint_progress_strip = [&](const RECT& strip, COLORREF strip_bg, DWORD align, int bar_inset) {
+            HBRUSH sbr = CreateSolidBrush(strip_bg);
+            FillRect(mem_dc, &strip, sbr);
+            DeleteObject(sbr);
+            draw_text_line(mem_dc, f_meta, RECT{strip.left, strip.top, strip.right, strip.top + 22},
+                stage_line, kColMuted, align | DT_VCENTER);
+            RECT track{strip.left + bar_inset, strip.top + 30, strip.right - bar_inset, strip.top + 40};
+            fill_round_rect(mem_dc, track, 5, kColPillIdle, kColCardBorder);
+            const int fill_w = std::max<int>(10, static_cast<int>(static_cast<float>(track.right - track.left) * pct));
+            RECT bar{track.left, track.top, std::min<LONG>(track.right, track.left + fill_w), track.bottom};
+            fill_round_rect(mem_dc, bar, 5, kCodexBronze, kCodexBronze);
+        };
 
-            RECT card{cx, cy, cx + card_w, cy + card_h};
-            fill_round_rect(mem_dc, card, 14, kCodexCardBg, kCodexBronzeBorder);
+        if (cover_scene_dirty_) {
+            HBRUSH bg_br = CreateSolidBrush(kObsidianBg);
+            FillRect(mem_dc, &rc, bg_br);
+            DeleteObject(bg_br);
 
-            // Framed artwork (1:1 native when art_sz == 512, clean HALFTONE downscale on smaller viewports).
-            const int ax = cx + pad;
-            const int ay = cy + pad;
-            RECT art_frame{ax - 2, ay - 2, ax + art_sz + 2, ay + art_sz + 2};
-            fill_round_rect(mem_dc, art_frame, 4, kObsidianBg, kCodexBronze);
+            HFONT f_kicker = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HFONT f_heading = CreateFontW(-28, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            HFONT f_lore = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
 
-            HDC src_dc = CreateCompatibleDC(mem_dc);
-            HGDIOBJ old_src = SelectObject(src_dc, cover_art_bmp_);
-            if (art_sz == static_cast<int>(cover_art_w_)) {
-                BitBlt(mem_dc, ax, ay, art_sz, art_sz, src_dc, 0, 0, SRCCOPY);
-            } else {
-                SetStretchBltMode(mem_dc, HALFTONE);
-                SetBrushOrgEx(mem_dc, 0, 0, nullptr);
-                StretchBlt(mem_dc, ax, ay, art_sz, art_sz, src_dc, 0, 0,
-                    static_cast<int>(cover_art_w_), static_cast<int>(cover_art_h_), SRCCOPY);
-            }
-            SelectObject(src_dc, old_src);
-            DeleteDC(src_dc);
+            if (is_square_codex) {
+                const int art_sz = std::min<int>({static_cast<int>(cover_art_w_), 512, std::max<int>(240, vh - 180), std::max<int>(240, (vw - 160) / 2)});
+                const int pad = 28;
+                const int text_col_w = std::clamp<int>(vw - art_sz - 220, 320, 480);
+                const int card_w = pad + art_sz + 32 + text_col_w + pad;
+                const int card_h = pad + art_sz + pad;
+                const int cx = (vw - card_w) / 2;
+                const int cy = (vh - card_h) / 2;
 
-            // Right-hand codex text column.
-            const int tx = ax + art_sz + 32;
-            const int tr_right = cx + card_w - pad;
-            draw_text_line(mem_dc, f_kicker, RECT{tx, ay + 6, tr_right, ay + 24},
-                tr(cfg.language, {L"PYWEL  ·  REGION", L"PYWEL  ·  REGION"}), kCodexBronze, DT_LEFT | DT_VCENTER);
+                RECT card{cx, cy, cx + card_w, cy + card_h};
+                fill_round_rect(mem_dc, card, 14, kCodexCardBg, kCodexBronzeBorder);
 
-            const std::wstring title_text = !diag.loading_area_title.empty()
-                ? diag.loading_area_title
-                : std::wstring(tr(cfg.language, {L"Traveling...", L"Reise..."}));
-            RECT title_rc{tx, ay + 30, tr_right, ay + 106};
-            SetBkMode(mem_dc, TRANSPARENT);
-            SetTextColor(mem_dc, kColText);
-            HGDIOBJ old_f = SelectObject(mem_dc, f_heading);
-            DrawTextW(mem_dc, title_text.c_str(), -1, &title_rc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
-            SelectObject(mem_dc, old_f);
+                const int ax = cx + pad;
+                const int ay = cy + pad;
+                RECT art_frame{ax - 2, ay - 2, ax + art_sz + 2, ay + art_sz + 2};
+                fill_round_rect(mem_dc, art_frame, 4, kObsidianBg, kCodexBronze);
 
-            // Subtle bronze divider.
-            RECT rule{tx, ay + 114, tx + 96, ay + 116};
-            HBRUSH rule_br = CreateSolidBrush(kCodexBronze);
-            FillRect(mem_dc, &rule, rule_br);
-            DeleteObject(rule_br);
+                HDC src_dc = CreateCompatibleDC(mem_dc);
+                HGDIOBJ old_src = SelectObject(src_dc, cover_art_bmp_);
+                if (art_sz == static_cast<int>(cover_art_w_)) {
+                    BitBlt(mem_dc, ax, ay, art_sz, art_sz, src_dc, 0, 0, SRCCOPY);
+                } else {
+                    SetStretchBltMode(mem_dc, HALFTONE);
+                    SetBrushOrgEx(mem_dc, 0, 0, nullptr);
+                    StretchBlt(mem_dc, ax, ay, art_sz, art_sz, src_dc, 0, 0,
+                        static_cast<int>(cover_art_w_), static_cast<int>(cover_art_h_), SRCCOPY);
+                }
+                SelectObject(src_dc, old_src);
+                DeleteDC(src_dc);
 
-            // Localized lore description (from g_l10n_mgr).
-            if (!diag.loading_area_desc.empty()) {
-                RECT lore_rc{tx, ay + 132, tr_right, ay + art_sz - 72};
+                const int tx = ax + art_sz + 32;
+                const int tr_right = cx + card_w - pad;
+                draw_text_line(mem_dc, f_kicker, RECT{tx, ay + 6, tr_right, ay + 24},
+                    tr(cfg.language, {L"PYWEL  ·  REGION", L"PYWEL  ·  REGION"}), kCodexBronze, DT_LEFT | DT_VCENTER);
+
+                const std::wstring title_text = !diag.loading_area_title.empty()
+                    ? diag.loading_area_title
+                    : std::wstring(tr(cfg.language, {L"Traveling...", L"Reise..."}));
+                RECT title_rc{tx, ay + 30, tr_right, ay + 106};
                 SetBkMode(mem_dc, TRANSPARENT);
-                SetTextColor(mem_dc, kCodexLoreText);
-                HGDIOBJ old_lf = SelectObject(mem_dc, f_lore);
-                DrawTextW(mem_dc, diag.loading_area_desc.c_str(), -1, &lore_rc,
-                    DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
-                SelectObject(mem_dc, old_lf);
-            }
+                SetTextColor(mem_dc, kColText);
+                HGDIOBJ old_f = SelectObject(mem_dc, f_heading);
+                DrawTextW(mem_dc, title_text.c_str(), -1, &title_rc, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+                SelectObject(mem_dc, old_f);
 
-            // Bottom progress readout & bar inside the right column.
-            draw_text_line(mem_dc, f_meta, RECT{tx, ay + art_sz - 44, tr_right, ay + art_sz - 22},
-                stage_line, kColMuted, DT_LEFT | DT_VCENTER);
-            RECT track{tx, ay + art_sz - 14, tr_right, ay + art_sz - 4};
-            fill_round_rect(mem_dc, track, 5, kColPillIdle, kColCardBorder);
-            const int fill_w = std::max<int>(10, static_cast<int>(static_cast<float>(track.right - track.left) * pct));
-            RECT bar{track.left, track.top, std::min<LONG>(track.right, track.left + fill_w), track.bottom};
-            fill_round_rect(mem_dc, bar, 5, kCodexBronze, kCodexBronze);
-        } else if (has_art) {
-            // Widescreen fallback (e.g. 1024x576 splashscreen_0 on initial Continue from main menu).
-            const float max_w = static_cast<float>(std::min<int>(vw - 120, static_cast<int>(cover_art_w_)));
-            const float max_h = static_cast<float>(std::min<int>(vh - 200, static_cast<int>(cover_art_h_)));
-            const float scale = std::min<float>(1.0f, std::min<float>(max_w / static_cast<float>(cover_art_w_), max_h / static_cast<float>(cover_art_h_)));
-            const int dw = std::max<int>(240, static_cast<int>(static_cast<float>(cover_art_w_) * scale));
-            const int dh = std::max<int>(135, static_cast<int>(static_cast<float>(cover_art_h_) * scale));
-            const int ax = (vw - dw) / 2;
-            const int ay = (vh - (dh + 76)) / 2;
+                RECT rule{tx, ay + 114, tx + 96, ay + 116};
+                HBRUSH rule_br = CreateSolidBrush(kCodexBronze);
+                FillRect(mem_dc, &rule, rule_br);
+                DeleteObject(rule_br);
 
-            RECT art_frame{ax - 2, ay - 2, ax + dw + 2, ay + dh + 2};
-            fill_round_rect(mem_dc, art_frame, 6, kCodexCardBg, kCodexBronze);
+                if (!diag.loading_area_desc.empty()) {
+                    RECT lore_rc{tx, ay + 132, tr_right, ay + art_sz - 72};
+                    SetBkMode(mem_dc, TRANSPARENT);
+                    SetTextColor(mem_dc, kCodexLoreText);
+                    HGDIOBJ old_lf = SelectObject(mem_dc, f_lore);
+                    DrawTextW(mem_dc, diag.loading_area_desc.c_str(), -1, &lore_rc,
+                        DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
+                    SelectObject(mem_dc, old_lf);
+                }
 
-            HDC src_dc = CreateCompatibleDC(mem_dc);
-            HGDIOBJ old_src = SelectObject(src_dc, cover_art_bmp_);
-            if (dw == static_cast<int>(cover_art_w_) && dh == static_cast<int>(cover_art_h_)) {
-                BitBlt(mem_dc, ax, ay, dw, dh, src_dc, 0, 0, SRCCOPY);
+                cover_progress_rc_ = RECT{tx, ay + art_sz - 44, tr_right, ay + art_sz};
+                cover_has_progress_rc_ = true;
+                paint_progress_strip(cover_progress_rc_, kCodexCardBg, DT_LEFT, 0);
+            } else if (has_art) {
+                const float max_w = static_cast<float>(std::min<int>(vw - 120, static_cast<int>(cover_art_w_)));
+                const float max_h = static_cast<float>(std::min<int>(vh - 200, static_cast<int>(cover_art_h_)));
+                const float scale = std::min<float>(1.0f, std::min<float>(max_w / static_cast<float>(cover_art_w_), max_h / static_cast<float>(cover_art_h_)));
+                const int dw = std::max<int>(240, static_cast<int>(static_cast<float>(cover_art_w_) * scale));
+                const int dh = std::max<int>(135, static_cast<int>(static_cast<float>(cover_art_h_) * scale));
+                const int ax = (vw - dw) / 2;
+                const int ay = (vh - (dh + 76)) / 2;
+
+                RECT art_frame{ax - 2, ay - 2, ax + dw + 2, ay + dh + 2};
+                fill_round_rect(mem_dc, art_frame, 6, kCodexCardBg, kCodexBronze);
+
+                HDC src_dc = CreateCompatibleDC(mem_dc);
+                HGDIOBJ old_src = SelectObject(src_dc, cover_art_bmp_);
+                if (dw == static_cast<int>(cover_art_w_) && dh == static_cast<int>(cover_art_h_)) {
+                    BitBlt(mem_dc, ax, ay, dw, dh, src_dc, 0, 0, SRCCOPY);
+                } else {
+                    SetStretchBltMode(mem_dc, HALFTONE);
+                    SetBrushOrgEx(mem_dc, 0, 0, nullptr);
+                    StretchBlt(mem_dc, ax, ay, dw, dh, src_dc, 0, 0,
+                        static_cast<int>(cover_art_w_), static_cast<int>(cover_art_h_), SRCCOPY);
+                }
+                SelectObject(src_dc, old_src);
+                DeleteDC(src_dc);
+
+                const int bar_y = ay + dh + 24;
+                cover_progress_rc_ = RECT{ax, bar_y, ax + dw, bar_y + 44};
+                cover_has_progress_rc_ = true;
+                paint_progress_strip(cover_progress_rc_, kObsidianBg, DT_CENTER, dw / 6);
             } else {
-                SetStretchBltMode(mem_dc, HALFTONE);
-                SetBrushOrgEx(mem_dc, 0, 0, nullptr);
-                StretchBlt(mem_dc, ax, ay, dw, dh, src_dc, 0, 0,
-                    static_cast<int>(cover_art_w_), static_cast<int>(cover_art_h_), SRCCOPY);
+                const int box_w = std::min<int>(540, vw - 80);
+                const int box_h = 116;
+                const int bx = (vw - box_w) / 2;
+                const int by = (vh - box_h) / 2;
+                RECT box{bx, by, bx + box_w, by + box_h};
+                fill_round_rect(mem_dc, box, 12, kCodexCardBg, kCodexBronzeBorder);
+                draw_text_line(mem_dc, f_heading, RECT{bx + 24, by + 16, bx + box_w - 24, by + 50},
+                    L"Nax-Flow", kColText, DT_CENTER | DT_VCENTER);
+                cover_progress_rc_ = RECT{bx + 24, by + 54, bx + box_w - 24, by + 98};
+                cover_has_progress_rc_ = true;
+                paint_progress_strip(cover_progress_rc_, kCodexCardBg, DT_CENTER, 4);
             }
-            SelectObject(src_dc, old_src);
-            DeleteDC(src_dc);
 
-            const int bar_y = ay + dh + 24;
-            draw_text_line(mem_dc, f_meta, RECT{ax, bar_y, ax + dw, bar_y + 22}, stage_line, kColMuted, DT_CENTER | DT_VCENTER);
-            RECT track{ax + dw / 6, bar_y + 30, ax + dw - dw / 6, bar_y + 40};
-            fill_round_rect(mem_dc, track, 5, kColPillIdle, kColCardBorder);
-            const int fill_w = std::max<int>(10, static_cast<int>(static_cast<float>(track.right - track.left) * pct));
-            RECT bar{track.left, track.top, std::min<LONG>(track.right, track.left + fill_w), track.bottom};
-            fill_round_rect(mem_dc, bar, 5, kCodexBronze, kCodexBronze);
-        } else {
-            // Minimal dark cover while archive index is still initializing.
-            const int box_w = std::min<int>(540, vw - 80);
-            const int box_h = 116;
-            const int bx = (vw - box_w) / 2;
-            const int by = (vh - box_h) / 2;
-            RECT box{bx, by, bx + box_w, by + box_h};
-            fill_round_rect(mem_dc, box, 12, kCodexCardBg, kCodexBronzeBorder);
-            draw_text_line(mem_dc, f_heading, RECT{bx + 24, by + 16, bx + box_w - 24, by + 50},
-                L"Nax-Flow", kColText, DT_CENTER | DT_VCENTER);
-            draw_text_line(mem_dc, f_meta, RECT{bx + 24, by + 54, bx + box_w - 24, by + 76},
-                stage_line, kColMuted, DT_CENTER | DT_VCENTER);
-            RECT track{bx + 28, by + 84, bx + box_w - 28, by + 94};
-            fill_round_rect(mem_dc, track, 5, kColPillIdle, kColCardBorder);
-            const int fill_w = std::max<int>(10, static_cast<int>(static_cast<float>(track.right - track.left) * pct));
-            RECT bar{track.left, track.top, std::min<LONG>(track.right, track.left + fill_w), track.bottom};
-            fill_round_rect(mem_dc, bar, 5, kCodexBronze, kCodexBronze);
+            DeleteObject(f_lore);
+            DeleteObject(f_heading);
+            DeleteObject(f_kicker);
+
+            cover_rendered_art_key_ = diag.loading_art_key;
+            cover_rendered_title_ = diag.loading_area_title;
+            cover_rendered_desc_ = diag.loading_area_desc;
+            cover_rendered_lang_ = cfg.language;
+            cover_scene_dirty_ = false;
+        } else if (cover_has_progress_rc_) {
+            // Fast path: only update the tiny progress bar strip (~480x44 px) instead of redrawing the whole screen.
+            if (is_square_codex) {
+                paint_progress_strip(cover_progress_rc_, kCodexCardBg, DT_LEFT, 0);
+            } else if (has_art) {
+                paint_progress_strip(cover_progress_rc_, kObsidianBg, DT_CENTER,
+                    (cover_progress_rc_.right - cover_progress_rc_.left) / 6);
+            } else {
+                paint_progress_strip(cover_progress_rc_, kCodexCardBg, DT_CENTER, 4);
+            }
+        }
+
+        // Blit only the dirty region reported by BeginPaint (full screen on first paint, tiny strip on progress ticks).
+        const int bx = ps.rcPaint.left;
+        const int by = ps.rcPaint.top;
+        const int bw = ps.rcPaint.right - ps.rcPaint.left;
+        const int bh = ps.rcPaint.bottom - ps.rcPaint.top;
+        if (bw > 0 && bh > 0) {
+            BitBlt(dc, bx, by, bw, bh, mem_dc, bx, by, SRCCOPY);
         }
 
         DeleteObject(f_meta);
-        DeleteObject(f_lore);
-        DeleteObject(f_heading);
-        DeleteObject(f_kicker);
-    } else {
+        SelectObject(mem_dc, old_back);
+        DeleteDC(mem_dc);
+        EndPaint(hwnd, &ps);
+        return;
+    }
+
+    HDC mem_dc = CreateCompatibleDC(dc);
+    HBITMAP back_bmp = CreateCompatibleBitmap(dc, vw, vh);
+    HGDIOBJ old_back = SelectObject(mem_dc, back_bmp);
+
+    {
         HFONT f_title = CreateFontW(-15, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Segoe UI");
         HFONT f_sub = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,

@@ -2653,10 +2653,21 @@ void FlowBridge::update_active_loading_area(const FlowConfig& cfg, bool world_en
         chosen_key = "splashscreen_0";
     }
 
-    std::lock_guard<std::mutex> lk(boost_mu_);
-    active_loading_art_key_ = std::move(chosen_key);
-    active_loading_area_title_ = std::move(chosen_title);
-    active_loading_area_desc_ = std::move(chosen_desc);
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(boost_mu_);
+        if (active_loading_art_key_ != chosen_key) {
+            changed = true;
+        }
+        active_loading_art_key_ = chosen_key;
+        active_loading_area_title_ = std::move(chosen_title);
+        active_loading_area_desc_ = std::move(chosen_desc);
+    }
+    if (changed && !chosen_key.empty()) {
+        Logger::instance().info("Loading cover artwork selected: key=%s (source=%s).",
+            chosen_key.c_str(),
+            have_coord ? (seh_read_loading_target_pos(syms_, target_x, target_y, target_z) ? "dest" : "lastPos") : "splash");
+    }
 }
 
 DWORD WINAPI FlowBridge::prewarm_thread_proc(LPVOID param) {

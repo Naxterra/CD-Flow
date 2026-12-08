@@ -72,6 +72,7 @@ private:
     void update_cover_window();
     void ensure_cover_art_loaded(const std::string& art_key);
     void release_cover_art_bitmap() noexcept;
+    void release_cover_backbuffer() noexcept;
     void clamp_scroll(HWND hwnd) noexcept;
     void commit_edit(bool save_now, bool play_sound);
 
@@ -129,12 +130,32 @@ private:
     POINT drag_offset_{};
     std::vector<HitRect> hits_;
 
-    // UI-thread-only cached bitmap for the fullscreen codex loading cover.
+    // UI-thread-only cached bitmap and persistent backbuffer for the fullscreen codex loading cover.
     HBITMAP cover_art_bmp_ = nullptr;
     std::string cover_art_key_;
     uint32_t cover_art_w_ = 0;
     uint32_t cover_art_h_ = 0;
     bool cover_fullscreen_mode_ = false;
+
+    HBITMAP cover_back_bmp_ = nullptr;
+    int cover_back_w_ = 0;
+    int cover_back_h_ = 0;
+    bool cover_scene_dirty_ = true;
+    std::string cover_rendered_art_key_;
+    std::wstring cover_rendered_title_;
+    std::wstring cover_rendered_desc_;
+    UiLanguage cover_rendered_lang_ = UiLanguage::English;
+    RECT cover_progress_rc_{};
+    bool cover_has_progress_rc_ = false;
+
+    int last_cover_x_ = 0;
+    int last_cover_y_ = 0;
+    int last_cover_w_ = 0;
+    int last_cover_h_ = 0;
+    HWND last_cover_z_ = nullptr;
+    bool last_cover_pos_valid_ = false;
+    uint8_t last_cover_stage_ = 0xFF;
+    uint64_t last_cover_quarter_sec_ = 0xFFFFFFFFFFFFFFFFull;
 };
 
 } // namespace nax::flow
