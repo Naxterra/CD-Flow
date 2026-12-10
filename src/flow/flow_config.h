@@ -6,8 +6,8 @@
 
 namespace nax::flow {
 
-inline constexpr const char* kFlowVersionA = "v1.6.0";
-inline constexpr const wchar_t* kFlowVersionW = L"v1.6.0";
+inline constexpr const char* kFlowVersionA = "v1.6.1";
+inline constexpr const wchar_t* kFlowVersionW = L"v1.6.1";
 
 enum class UiLanguage : uint8_t {
     English = 0,

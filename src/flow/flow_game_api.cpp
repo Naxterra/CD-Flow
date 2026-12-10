@@ -188,12 +188,12 @@ bool seh_read_loading_target_pos(const ResolvedFlowSymbols& syms, float& out_x, 
             return false;
         }
         const auto* lm = *reinterpret_cast<const uint8_t* const*>(gc + 0x60);
-        if (!lm || !is_ptr_readable(lm + 0x240, sizeof(float) * 3u)) {
+        if (!lm || !is_ptr_readable(lm + syms.loading_dest_pos_offset, sizeof(float) * 3u)) {
             return false;
         }
-        out_x = *reinterpret_cast<const float*>(lm + 0x240);
-        out_y = *reinterpret_cast<const float*>(lm + 0x244);
-        out_z = *reinterpret_cast<const float*>(lm + 0x248);
+        out_x = *reinterpret_cast<const float*>(lm + syms.loading_dest_pos_offset);
+        out_y = *reinterpret_cast<const float*>(lm + syms.loading_dest_pos_offset + 4u);
+        out_z = *reinterpret_cast<const float*>(lm + syms.loading_dest_pos_offset + 8u);
         return is_valid_world_coord(out_x, out_y, out_z);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out_x = out_y = out_z = 0.0f;
@@ -280,7 +280,7 @@ std::atomic<uint8_t> g_pass1_last_skipped_stage{0};
 std::atomic<uint32_t> g_pass1_terrain_skips{0};
 std::atomic<uintptr_t> g_orig_terrain_ready_fn{0};
 std::atomic<void* const*> g_hook_game_client_ptr{nullptr};
-std::atomic<uint32_t> g_hook_loading_state_off{0x24C};
+std::atomic<uint32_t> g_hook_loading_state_off{0x254};
 
 std::mutex g_cloned_vt_mu;
 std::vector<uintptr_t*> g_cloned_vt_allocs;
@@ -612,10 +612,10 @@ void seh_read_stage13_subgates(const ResolvedFlowSymbols& syms, Stage13SubGateDi
             return;
         }
         const auto* lm = *reinterpret_cast<const uint8_t* const*>(gc + 0x60);
-        if (!lm || !is_ptr_readable(lm + 0x1B0, sizeof(void*))) {
+        if (!lm || !is_ptr_readable(lm + syms.loading_sync_holder_offset, sizeof(void*))) {
             return;
         }
-        const auto* holder = *reinterpret_cast<const uint8_t* const*>(lm + 0x1B0);
+        const auto* holder = *reinterpret_cast<const uint8_t* const*>(lm + syms.loading_sync_holder_offset);
         if (!holder || !is_ptr_readable(holder, sizeof(void*))) {
             return;
         }
@@ -664,15 +664,15 @@ void seh_read_stage22_subgates(const ResolvedFlowSymbols& syms, Stage22SubGateDi
         if (!lm) {
             return;
         }
-        if (is_ptr_readable(lm + 0x210, sizeof(void*))) {
-            const auto* pso_mgr = *reinterpret_cast<const uint8_t* const*>(lm + 0x210);
+        if (is_ptr_readable(lm + syms.loading_pso_mgr_offset, sizeof(void*))) {
+            const auto* pso_mgr = *reinterpret_cast<const uint8_t* const*>(lm + syms.loading_pso_mgr_offset);
             if (pso_mgr && is_ptr_readable(pso_mgr + 0x488, sizeof(uint32_t))) {
                 out.pso_pending = *reinterpret_cast<const uint32_t*>(pso_mgr + 0x488);
                 out.has_pso_pending = true;
             }
         }
-        if (is_ptr_readable(lm + 0x128, sizeof(uint32_t))) {
-            out.blocking_actors = *reinterpret_cast<const uint32_t*>(lm + 0x128);
+        if (is_ptr_readable(lm + syms.loading_blocking_actors_offset, sizeof(uint32_t))) {
+            out.blocking_actors = *reinterpret_cast<const uint32_t*>(lm + syms.loading_blocking_actors_offset);
             out.has_blocking_actors = true;
         }
         if (is_ptr_readable(lm + 0x20, sizeof(uint32_t))) {
@@ -735,16 +735,16 @@ SeqSpeedBoostStatus seh_boost_loading_sequence_speed(
         bool pso_ready = false;
         bool actors_ready = false;
         if (live_stage == 22u) {
-            if (!is_ptr_readable(lm + 0x210, sizeof(void*)) ||
-                !is_ptr_readable(lm + 0x128, sizeof(uint32_t))) {
+            if (!is_ptr_readable(lm + syms.loading_pso_mgr_offset, sizeof(void*)) ||
+                !is_ptr_readable(lm + syms.loading_blocking_actors_offset, sizeof(uint32_t))) {
                 return SeqSpeedBoostStatus::GateOrLookupFailed;
             }
-            const auto* pso_mgr = *reinterpret_cast<const uint8_t* const*>(lm + 0x210);
+            const auto* pso_mgr = *reinterpret_cast<const uint8_t* const*>(lm + syms.loading_pso_mgr_offset);
             if (!pso_mgr || !is_ptr_readable(pso_mgr + 0x488, sizeof(uint32_t))) {
                 return SeqSpeedBoostStatus::GateOrLookupFailed;
             }
             const uint32_t pso_pending = *reinterpret_cast<const uint32_t*>(pso_mgr + 0x488);
-            const uint32_t blocking_actors = *reinterpret_cast<const uint32_t*>(lm + 0x128);
+            const uint32_t blocking_actors = *reinterpret_cast<const uint32_t*>(lm + syms.loading_blocking_actors_offset);
             pso_ready = (pso_pending == 0u);
             actors_ready = (blocking_actors == 0u);
         }
@@ -875,16 +875,16 @@ void seh_read_loading_flags(const ResolvedFlowSymbols& syms, LoadingFlagsDiag& o
             return;
         }
         const auto* lm = *reinterpret_cast<const uint8_t* const*>(gc + 0x60);
-        if (!lm || !is_ptr_readable(lm + 0xCB, 1) ||
-            !is_ptr_readable(lm + 0x218, sizeof(uint32_t)) ||
-            !is_ptr_readable(lm + 0x251, 3)) {
+        if (!lm || !is_ptr_readable(lm + syms.loading_mode_offset, 1) ||
+            !is_ptr_readable(lm + syms.loading_map_id_offset, sizeof(uint32_t)) ||
+            !is_ptr_readable(lm + syms.loading_flags_offset, 3)) {
             return;
         }
-        out.mode_cb = lm[0xCB];
-        out.map_id = *reinterpret_cast<const uint32_t*>(lm + 0x218);
-        out.f251 = lm[0x251];
-        out.f252 = lm[0x252];
-        out.f253 = lm[0x253];
+        out.mode_cb = lm[syms.loading_mode_offset];
+        out.map_id = *reinterpret_cast<const uint32_t*>(lm + syms.loading_map_id_offset);
+        out.f251 = lm[syms.loading_flags_offset];
+        out.f252 = lm[syms.loading_flags_offset + 1u];
+        out.f253 = lm[syms.loading_flags_offset + 2u];
         out.has_flags = true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
@@ -1312,11 +1312,11 @@ bool FlowBridge::resolve_symbols() {
         syms_.g_game_client = reinterpret_cast<void**>(va);
     }
 
-    // 2. g_client_net
+    // 2. g_client_net (packet-ID-independent store in ClientNet teardown)
     if (const uintptr_t va = resolve_writable_rip(
             "g_client_net",
-            "B9 B6 0B 00 00 66 89 4D 90 88 45 92",
-            0x14, 3, 7)) {
+            "45 33 FF 4C 89 3D ?? ?? ?? ?? 48 8D 8B 20 01 00 00 E8 ?? ?? ?? ?? 90 48 8B 8B 18 01 00 00",
+            3, 3, 7)) {
         syms_.g_client_net = reinterpret_cast<void**>(va);
     }
 
@@ -1415,8 +1415,15 @@ bool FlowBridge::resolve_symbols() {
         if (find_aob_unique_readable(code.data, code.size, pat, off)) {
             const uint32_t st_off = *reinterpret_cast<const uint32_t*>(code.data + off + 13);
             const uint8_t term = code.data[off + 17];
-            if (st_off >= 0x40 && st_off <= 0x1000 && term >= 2 && term <= 128) {
+            if (st_off >= 0x190 && st_off <= 0x1000 && term >= 2 && term <= 128) {
                 syms_.loading_state_offset = st_off;
+                syms_.loading_dest_pos_offset = st_off - 0x0Cu;
+                syms_.loading_flags_offset = st_off + 0x05u;
+                syms_.loading_mode_offset = st_off - 0x181u;
+                syms_.loading_map_id_offset = st_off - 0x34u;
+                syms_.loading_pso_mgr_offset = st_off - 0x3Cu;
+                syms_.loading_blocking_actors_offset = st_off - 0x124u;
+                syms_.loading_sync_holder_offset = st_off - 0x9Cu;
                 syms_.loading_terminal_state = term;
                 syms_.loading_layout_verified = true;
                 ++found;
@@ -1424,12 +1431,12 @@ bool FlowBridge::resolve_symbols() {
         }
     }
 
-    // 10. LoadingManager Stage 10 + Stage 21 sequence-wait offsets (cross-verified: +0x264 handle, +0x260 phase).
+    // 10. LoadingManager Stage 10 + Stage 21 sequence-wait offsets (cross-verified: +0x26C handle, +0x268 phase).
     {
         const AobPattern pat10 = parse_aob(
             "83 B9 ?? ?? ?? ?? FF 74 10 80 B9 ?? ?? ?? ?? 02 73 07 32 C0 E9 ?? ?? ?? ??");
         const AobPattern pat21 = parse_aob(
-            "83 B9 ?? ?? ?? ?? FF 74 11 80 B9 ?? ?? ?? ?? 03 73 08 32 C0 48 83 C4 60 5F C3");
+            "83 B9 ?? ?? ?? ?? FF 74 ?? 80 B9 ?? ?? ?? ?? 03 73 ?? 32 C0 48 83 C4");
         size_t off10 = 0;
         size_t off21 = 0;
         if (find_aob_unique_readable(code.data, code.size, pat10, off10) &&
@@ -1453,7 +1460,7 @@ bool FlowBridge::resolve_symbols() {
     // 16. Stage22_PsoHoldFloat (writable 2.0f minimum hold timer in Stage 22 PSO progress gate).
     if (const uintptr_t va = resolve_writable_rip(
             "Stage22_PsoHoldFloat",
-            "C5 F3 5E F0 C5 FA 10 05 ?? ?? ?? ?? C5 4B 5C 07 C5 FA 5A C0 C5 FB 58 CA C5 EB 5E F9 FF 15 ?? ?? ?? ?? 80 BB 10 03 00 00 00",
+            "C5 F3 5E F0 C5 FA 10 05 ?? ?? ?? ?? C5 4B 5C 07 C5 FA 5A C0 C5 FB 58 CA C5 EB 5E F9 FF 15 ?? ?? ?? ?? 80 BB ?? ?? ?? ?? 00",
             4, 4, 8)) {
         if (is_ptr_writable(reinterpret_cast<const void*>(va), sizeof(float))) {
             syms_.g_stage22_pso_hold_sec = reinterpret_cast<float*>(va);
@@ -1462,12 +1469,12 @@ bool FlowBridge::resolve_symbols() {
         }
     }
 
-    // 17. Stage 13 + Stage 16 terrain manager offset and isTerrainReady(bool) vtable offset (cross-verified: +0x180, +0x278).
+    // 17. Stage 13 + Stage 16 terrain manager offset and isTerrainReady(bool) vtable offset (cross-verified: +0x188, +0x288).
     {
         const AobPattern pat13 = parse_aob(
             "C6 87 ?? ?? ?? ?? 0D E9 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? ?? 48 8B 01 33 D2 FF 90 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ??");
         const AobPattern pat16 = parse_aob(
-            "48 8B 89 ?? ?? ?? ?? 48 8B 01 33 D2 FF 90 ?? ?? ?? ?? 84 C0 74 CA 80 BD 51 02 00 00 00 75 2B");
+            "48 8B 89 ?? ?? ?? ?? 48 8B 01 33 D2 FF 90 ?? ?? ?? ?? 84 C0 74 CA 80 BD ?? ?? ?? ?? 00 75 2B");
         size_t off13 = 0;
         size_t off16 = 0;
         if (find_aob_unique_readable(code.data, code.size, pat13, off13) &&
@@ -1477,7 +1484,9 @@ bool FlowBridge::resolve_symbols() {
             const uint32_t vo13 = *reinterpret_cast<const uint32_t*>(code.data + off13 + 26);
             const uint32_t tm16 = *reinterpret_cast<const uint32_t*>(code.data + off16 + 3);
             const uint32_t vo16 = *reinterpret_cast<const uint32_t*>(code.data + off16 + 14);
-            const bool state_ok = !syms_.loading_layout_verified || (st13 == syms_.loading_state_offset);
+            const uint32_t fl16 = *reinterpret_cast<const uint32_t*>(code.data + off16 + 24);
+            const bool state_ok = !syms_.loading_layout_verified ||
+                (st13 == syms_.loading_state_offset && fl16 == syms_.loading_flags_offset);
             if (state_ok &&
                 tm13 == tm16 && vo13 == vo16 &&
                 tm13 >= 0x40 && tm13 <= 0x1000 && (tm13 % 8u) == 0u &&
@@ -1490,7 +1499,7 @@ bool FlowBridge::resolve_symbols() {
         }
     }
 
-    // 18. Stage 22 SequenceManager lookup + active array + Sequencer::_playSpeed (cross-verified: +0x1E8, +0x60/+0x58, +0x1F1, +0x1F8, +0x1EC).
+    // 18. Stage 22 SequenceManager lookup + active array + Sequencer::_playSpeed (cross-verified: +0x1F0, +0x60/+0x58, +0x1F1, +0x1F8, +0x1EC).
     {
         const AobPattern pat_lm = parse_aob(
             "8B 95 ?? ?? ?? ?? 48 8B 8D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 0F 85 ?? ?? ?? ?? 48 8D 54 24 38");
@@ -1585,7 +1594,7 @@ bool FlowBridge::resolve_symbols() {
     // Optional diagnostic / metadata symbols (do not fail init if missing).
     {
         const AobPattern pat = parse_aob(
-            "48 8D 05 ?? ?? ?? ?? 48 89 03 EB 03 49 8B DD 48 8B 4F 38 48 3B D9 74 16");
+            "48 8D 05 ?? ?? ?? ?? 48 89 03 EB 03 49 8B ?? 48 8B 4F 38 48 3B D9 74 16");
         size_t off = 0;
         if (find_aob_unique_readable(code.data, code.size, pat, off)) {
             const uintptr_t vt = resolve_rip_relative(code.data + off, code.base_va + off, 3, 7);

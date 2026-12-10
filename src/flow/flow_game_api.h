@@ -35,14 +35,21 @@ struct ResolvedFlowSymbols {
     int32_t* g_actor_budget_a = nullptr;
     int32_t* g_actor_budget_b = nullptr;
 
-    uint32_t loading_state_offset = 0x24C;
+    uint32_t loading_state_offset = 0x254;
+    uint32_t loading_dest_pos_offset = 0x248;
+    uint32_t loading_flags_offset = 0x259;
+    uint32_t loading_mode_offset = 0xD3;
+    uint32_t loading_map_id_offset = 0x220;
+    uint32_t loading_pso_mgr_offset = 0x218;
+    uint32_t loading_blocking_actors_offset = 0x130;
+    uint32_t loading_sync_holder_offset = 0x1B8;
     uint8_t loading_terminal_state = kDefaultTerminalLoadingState;
     bool loading_layout_verified = false;
-    uint32_t seq_id_offset = 0x264;
-    uint32_t seq_phase_offset = 0x260;
+    uint32_t seq_id_offset = 0x26C;
+    uint32_t seq_phase_offset = 0x268;
     bool seq_wait_offsets_verified = false;
 
-    uint32_t seq_mgr_offset = 0x1E8;
+    uint32_t seq_mgr_offset = 0x1F0;
     uint32_t seq_active_count_offset = 0x60;
     uint32_t seq_active_ptr_offset = 0x58;
     uint32_t seq_is_active_offset = 0x1F1;
@@ -61,8 +68,8 @@ struct ResolvedFlowSymbols {
     bool dialogue_ff_verified = false;
 
     float* g_stage22_pso_hold_sec = nullptr;
-    uint32_t terrain_mgr_offset = 0x180;
-    uint32_t terrain_ready_voff = 0x278;
+    uint32_t terrain_mgr_offset = 0x188;
+    uint32_t terrain_ready_voff = 0x288;
     bool terrain_vcall_verified = false;
 
     uintptr_t resource_loader_vftable = 0;

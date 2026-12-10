@@ -107,8 +107,9 @@ if (-not $SkipTests) {
         }
     }
 
+    $pythonExe = if (Get-Command py -ErrorAction SilentlyContinue) { "py" } else { "python" }
     Write-Host "--- Running deterministic static and binary invariant checks ($Mod) ---"
-    python (Join-Path $root "tests\verify_invariants.py") --mod $Mod
+    & $pythonExe (Join-Path $root "tests\verify_invariants.py") --mod $Mod
     if ($LASTEXITCODE -ne 0) {
         throw "Deterministic invariant verification failed."
     }
@@ -118,7 +119,7 @@ if (-not $SkipTests) {
             $script = $modDefs[$m].AobScript
             if ($script) {
                 Write-Host "--- Running offline binary AOB and runtime verification ($($modDefs[$m].Label)) ---"
-                python (Join-Path $root $script) (Join-Path $GameBin64 "CrimsonDesert.exe")
+                & $pythonExe (Join-Path $root $script) (Join-Path $GameBin64 "CrimsonDesert.exe")
                 if ($LASTEXITCODE -ne 0) {
                     throw "$($modDefs[$m].Label) offline binary verification failed."
                 }

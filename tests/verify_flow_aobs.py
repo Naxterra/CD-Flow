@@ -140,8 +140,8 @@ def run_all(exe_path: str) -> int:
         o_gc = find_unique(code, cva, "48 8B 05 ?? ?? ?? ?? 48 8B 88 C8 00 00 00 48 8B 01 48 8D 4D 80 48 89 4C 24 70 C7 44 24 78 00 00 00 00")
         assert_writable(rip_rel(code, cva, o_gc, 3, 7), "g_game_client")
 
-        o_cn = find_unique(code, cva, "B9 B6 0B 00 00 66 89 4D 90 88 45 92")
-        assert_writable(rip_rel(code, cva, o_cn + 0x14, 3, 7), "g_client_net")
+        o_cn = find_unique(code, cva, "45 33 FF 4C 89 3D ?? ?? ?? ?? 48 8D 8B 20 01 00 00 E8 ?? ?? ?? ?? 90 48 8B 8B 18 01 00 00")
+        assert_writable(rip_rel(code, cva, o_cn + 3, 3, 7), "g_client_net")
 
         o_tw = find_unique(code, cva, "41 B8 78 4B 5A E4 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 90 48 8D 05 ?? ?? ?? ?? 48 89 05 ?? ?? ?? ?? 48 89 3D ?? ?? ?? ??")
         assert_writable(rip_rel(code, cva, o_tw + 33, 3, 7), "WorkerThreadOverride")
@@ -181,34 +181,36 @@ def run_all(exe_path: str) -> int:
         o_lm = find_unique(code, cva, "48 8B 05 ?? ?? ?? ?? 48 8B 48 10 80 B9 ?? ?? ?? ?? ?? 73 04 B0 01 EB 42 48 8B 47 08")
         st_off = struct.unpack_from("<I", code, o_lm + 13)[0]
         term = code[o_lm + 17]
-        assert st_off == 0x24C, f"Expected loading state offset 0x24C, got 0x{st_off:X}"
+        assert st_off == 0x254, f"Expected loading state offset 0x254, got 0x{st_off:X}"
         assert term == 25, f"Expected terminal loading state 25, got {term}"
 
-        o_rl = find_unique(code, cva, "48 8D 05 ?? ?? ?? ?? 48 89 03 EB 03 49 8B DD 48 8B 4F 38 48 3B D9 74 16")
+        o_rl = find_unique(code, cva, "48 8D 05 ?? ?? ?? ?? 48 89 03 EB 03 49 8B ?? 48 8B 4F 38 48 3B D9 74 16")
         assert_in_rdata(rip_rel(code, cva, o_rl, 3, 7), "ResourceLoader::vftable")
 
         o_s10 = find_unique(code, cva, "83 B9 ?? ?? ?? ?? FF 74 10 80 B9 ?? ?? ?? ?? 02 73 07 32 C0 E9 ?? ?? ?? ??")
-        o_s21 = find_unique(code, cva, "83 B9 ?? ?? ?? ?? FF 74 11 80 B9 ?? ?? ?? ?? 03 73 08 32 C0 48 83 C4 60 5F C3")
+        o_s21 = find_unique(code, cva, "83 B9 ?? ?? ?? ?? FF 74 ?? 80 B9 ?? ?? ?? ?? 03 73 ?? 32 C0 48 83 C4")
         id10 = struct.unpack_from("<I", code, o_s10 + 2)[0]
         ph10 = struct.unpack_from("<I", code, o_s10 + 11)[0]
         id21 = struct.unpack_from("<I", code, o_s21 + 2)[0]
         ph21 = struct.unpack_from("<I", code, o_s21 + 11)[0]
-        assert id10 == id21 == 0x264, f"Expected LoadingManager seq_id_offset 0x264, got 0x{id10:X}/0x{id21:X}"
-        assert ph10 == ph21 == 0x260, f"Expected LoadingManager seq_phase_offset 0x260, got 0x{ph10:X}/0x{ph21:X}"
+        assert id10 == id21 == 0x26C, f"Expected LoadingManager seq_id_offset 0x26C, got 0x{id10:X}/0x{id21:X}"
+        assert ph10 == ph21 == 0x268, f"Expected LoadingManager seq_phase_offset 0x268, got 0x{ph10:X}/0x{ph21:X}"
 
-        o_pso = find_unique(code, cva, "C5 F3 5E F0 C5 FA 10 05 ?? ?? ?? ?? C5 4B 5C 07 C5 FA 5A C0 C5 FB 58 CA C5 EB 5E F9 FF 15 ?? ?? ?? ?? 80 BB 10 03 00 00 00")
+        o_pso = find_unique(code, cva, "C5 F3 5E F0 C5 FA 10 05 ?? ?? ?? ?? C5 4B 5C 07 C5 FA 5A C0 C5 FB 58 CA C5 EB 5E F9 FF 15 ?? ?? ?? ?? 80 BB ?? ?? ?? ?? 00")
         assert_writable(rip_rel(code, cva, o_pso + 4, 4, 8), "Stage22_PsoHoldFloat")
 
         o_t13 = find_unique(code, cva, "C6 87 ?? ?? ?? ?? 0D E9 ?? ?? ?? ?? 48 8B 8F ?? ?? ?? ?? 48 8B 01 33 D2 FF 90 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ??")
-        o_t16 = find_unique(code, cva, "48 8B 89 ?? ?? ?? ?? 48 8B 01 33 D2 FF 90 ?? ?? ?? ?? 84 C0 74 CA 80 BD 51 02 00 00 00 75 2B")
+        o_t16 = find_unique(code, cva, "48 8B 89 ?? ?? ?? ?? 48 8B 01 33 D2 FF 90 ?? ?? ?? ?? 84 C0 74 CA 80 BD ?? ?? ?? ?? 00 75 2B")
         st13 = struct.unpack_from("<I", code, o_t13 + 2)[0]
         tm13 = struct.unpack_from("<I", code, o_t13 + 15)[0]
         vo13 = struct.unpack_from("<I", code, o_t13 + 26)[0]
         tm16 = struct.unpack_from("<I", code, o_t16 + 3)[0]
         vo16 = struct.unpack_from("<I", code, o_t16 + 14)[0]
-        assert st13 == 0x24C, f"Expected Stage 13 loading state offset 0x24C, got 0x{st13:X}"
-        assert tm13 == tm16 == 0x180, f"Expected terrain manager offset 0x180, got 0x{tm13:X}/0x{tm16:X}"
-        assert vo13 == vo16 == 0x278, f"Expected isTerrainReady vtable offset 0x278, got 0x{vo13:X}/0x{vo16:X}"
+        fl16 = struct.unpack_from("<I", code, o_t16 + 24)[0]
+        assert st13 == 0x254, f"Expected Stage 13 loading state offset 0x254, got 0x{st13:X}"
+        assert fl16 == st_off + 5 == 0x259, f"Expected Stage 16 loading flags offset 0x259, got 0x{fl16:X}"
+        assert tm13 == tm16 == 0x188, f"Expected terrain manager offset 0x188, got 0x{tm13:X}/0x{tm16:X}"
+        assert vo13 == vo16 == 0x288, f"Expected isTerrainReady vtable offset 0x288, got 0x{vo13:X}/0x{vo16:X}"
 
         o_slm = find_unique(code, cva, "8B 95 ?? ?? ?? ?? 48 8B 8D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 85 C0 0F 85 ?? ?? ?? ?? 48 8D 54 24 38")
         o_sarr = find_unique(code, cva, "8B 51 ?? 33 FF 8B CF 85 D2 74 2A 4C 8B 46 ?? 8B C1 49 8B 04 C0 48 85 C0 74 15 40 38 B8 ?? ?? ?? ?? 74 0C 39 A8 ?? ?? ?? ??")
@@ -221,8 +223,8 @@ def run_all(exe_path: str) -> int:
         hdl_off = struct.unpack_from("<I", code, o_sarr + 37)[0]
         act_b = struct.unpack_from("<I", code, o_sspd + 2)[0]
         spd_off = struct.unpack_from("<I", code, o_sspd + 43)[0]
-        assert sid_lm == 0x264, f"Expected Stage 22 seq_id_offset 0x264, got 0x{sid_lm:X}"
-        assert smgr_off == 0x1E8, f"Expected seq_mgr_offset 0x1E8, got 0x{smgr_off:X}"
+        assert sid_lm == 0x26C, f"Expected Stage 22 seq_id_offset 0x26C, got 0x{sid_lm:X}"
+        assert smgr_off == 0x1F0, f"Expected seq_mgr_offset 0x1F0, got 0x{smgr_off:X}"
         assert cnt_off == 0x60 and ptr_off == 0x58, f"Expected SequenceManager active array 0x60/0x58, got 0x{cnt_off:X}/0x{ptr_off:X}"
         assert act_a == act_b == 0x1F1, f"Expected Sequencer isActive offset 0x1F1, got 0x{act_a:X}/0x{act_b:X}"
         assert hdl_off == 0x1F8 and spd_off == 0x1EC, f"Expected Sequencer handle/playSpeed 0x1F8/0x1EC, got 0x{hdl_off:X}/0x{spd_off:X}"

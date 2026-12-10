@@ -38,6 +38,9 @@ Remove `NaxFlow.asi`, `NaxFlow.ini`, `NaxFlow.log`, and `mfplat.dll` from `bin64
 
 ## Changelog
 
+### v1.6.1
+- Updated for Crimson Desert `v1.0.0.3999`: replaced the volatile packet-ID `g_client_net` signature with a packet-ID-independent signature, updated the `Stage21_SeqWait`, `Stage22_PsoHoldFloat`, `Stage16_Terrain`, and `ResourceLoader::vftable` AOB patterns for the new build, and updated `LoadingManager` (`+0x08` struct shift: state `+0x254`, destination coordinates `+0x248/+0x24C/+0x250`, flags `+0x259`, sequence phase/handle `+0x268/+0x26C`, terrain manager `+0x188`, `isTerrainReady` vtable slot `+0x288`, `SequenceManager` `+0x1F0`, PSO manager `+0x218`, map ID `+0x220`, blocking actors `+0x130`, sync holder `+0x1B8`) to derive companion offsets dynamically from the AOB-verified loading state offset.
+
 ### v1.6.0
 - Added the zero-DX12-hook **Area Artwork Loading Cover** (`LoadingArtworkCover=1`, toggleable live in `F2` under Loading UI): displays a fullscreen dark codex cover during loading screens with the current or destination area's native `512x512` Knowledge illustration, localized area title, lore blurb, and `Nax-Flow` stage progress bar, hiding the 20x fast-forwarded 3D loading animation cleanly with zero load-time overhead.
 - Reads UI artwork directly from the user's own local `0012\0.pamt` and `.paz` archives at runtime using a bounds-checked `.pamt` trie parser, LZ4 block decompressor, DXT1/DXT5 DDS decoder, WIC PNG fallback (`splashscreen_0` on initial boot), and a bounded 8-image LRU cache.
@@ -129,6 +132,9 @@ Licensed under the **Nax Source-Available License 1.0**. See [LICENSE](./LICENSE
 Entferne `NaxFlow.asi`, `NaxFlow.ini`, `NaxFlow.log` und `mfplat.dll` aus `bin64\`. Falls keine anderen ASI-Mods installiert sind, kannst du auch `winmm.dll` entfernen.
 
 ## Änderungsprotokoll
+
+### v1.6.1
+- Für Crimson Desert `v1.0.0.3999` aktualisiert: Die Paket-ID-abhängige `g_client_net`-Signatur wurde durch ein stabiles paketunabhängiges Muster ersetzt, die AOB-Muster für `Stage21_SeqWait`, `Stage22_PsoHoldFloat`, `Stage16_Terrain` und `ResourceLoader::vftable` wurden an den neuen Build angepasst und alle `LoadingManager`-Offsets (`+0x08`-Verschiebung sowie `isTerrainReady`-Vtable-Slot `+0x288`) werden nun dynamisch aus dem AOB-geprüften Ladestatus-Offset abgeleitet.
 
 ### v1.6.0
 - **Regions-Artwork-Ladebildschirm** ohne DX12-Hook ergänzt (`LoadingArtworkCover=1`, live im `F2`-Overlay unter Lade-UI umschaltbar): zeigt während Ladebildschirmen eine dunkle Vollbild-Kodex-Ansicht mit der nativen `512x512`-Wissensillustration der aktuellen oder Ziel-Region, lokalisiertem Regionsnamen, Lore-Kurztext und `Nax-Flow`-Fortschrittsbalken und verdeckt so die 20x-beschleunigte 3D-Ladesequenz ohne Ladezeitverlust.
