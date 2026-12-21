@@ -89,7 +89,7 @@ Remove `NaxFlow.asi`, `NaxFlow.ini`, `NaxFlow.log`, and `mfplat.dll` from `bin64
 
 ## License
 
-Licensed under the **Nax Source-Available License 1.0**. See [LICENSE](./LICENSE) and [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt).
+Licensed under the **Nax Source-Available License 1.1**. See [LICENSE](./LICENSE) and [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt).
 
 ---
 
@@ -178,4 +178,4 @@ Entferne `NaxFlow.asi`, `NaxFlow.ini`, `NaxFlow.log` und `mfplat.dll` aus `bin64
 
 ## Lizenz
 
-Lizenziert unter der **Nax Source-Available License 1.0**. Siehe [LICENSE](./LICENSE) und [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt).
+Lizenziert unter der **Nax Source-Available License 1.1**. Siehe [LICENSE](./LICENSE) und [THIRD-PARTY-NOTICES.txt](./THIRD-PARTY-NOTICES.txt).
